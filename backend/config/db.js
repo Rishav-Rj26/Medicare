@@ -17,6 +17,8 @@ export const connectDB = async () => {
         dns.setServers(dnsServers);
     }
 
-    await mongoose.connect(mongoUri);
-    console.log("DB CONNECTED");
+    await mongoose.connect(mongoUri, {
+        dbName: process.env.MONGODB_DB_NAME || "medicare",
+    });
+    console.log(`DB CONNECTED (${mongoose.connection.name})`);
 }
