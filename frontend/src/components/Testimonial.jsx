@@ -1,8 +1,12 @@
-  
-    const scrollRefLeft = useRef(null);
+import { useEffect, useRef, useState } from "react";
+import { Star } from "lucide-react";
+import { testimonialStyles } from "../assets/dummyStyles";
+
+const Testimonial = () => {
+  const scrollRefLeft = useRef(null);
   const scrollRefRight = useRef(null);
   const [isPaused, setIsPaused] = useState(false);
-  
+
   const testimonials = [
     {
       id: 1,
@@ -74,7 +78,7 @@
     const scrollRight = scrollRefRight.current;
     if (!scrollLeft || !scrollRight) return;
 
-    let scrollSpeed = 0.5; // preserved animation speed
+    const scrollSpeed = 0.5;
     let rafId;
 
     const smoothScroll = () => {
@@ -82,7 +86,6 @@
         scrollLeft.scrollTop += scrollSpeed;
         scrollRight.scrollTop -= scrollSpeed;
 
-        // seamless infinite loop
         if (scrollLeft.scrollTop >= scrollLeft.scrollHeight / 2) {
           scrollLeft.scrollTop = 0;
         }
@@ -144,9 +147,8 @@
             </div>
           </div>
 
-          <p className={testimonialStyles.quote}>"{testimonial.text}"</p>
+          <p className={testimonialStyles.quote}>&ldquo;{testimonial.text}&rdquo;</p>
 
-          {/* Stars on small screens beneath text */}
           <div className={testimonialStyles.mobileStarsContainer}>
             {renderStars(testimonial.rating)}
           </div>
@@ -155,6 +157,65 @@
     </div>
   );
 
-            👩‍⚕️ Medical Professionals
+  return (
+    <section
+      className={testimonialStyles.container}
+      onMouseEnter={() => setIsPaused(true)}
+      onMouseLeave={() => setIsPaused(false)}
+    >
+      <div className={testimonialStyles.headerContainer}>
+        <h2 className={testimonialStyles.title}>Trusted by Doctors & Patients</h2>
+        <p className={testimonialStyles.subtitle}>
+          Hear from healthcare professionals and patients using Medicare every
+          day.
+        </p>
+      </div>
 
+      <div className={testimonialStyles.grid}>
+        {/* Left column - Doctors */}
+        <div
+          className={`${testimonialStyles.columnContainer} ${testimonialStyles.leftColumnBorder}`}
+        >
+          <div
+            className={`${testimonialStyles.columnHeader} ${testimonialStyles.leftColumnHeader}`}
+          >
+            👩‍⚕️ Medical Professionals
+          </div>
+          <div ref={scrollRefLeft} className={testimonialStyles.scrollContainer}>
+            {[...leftTestimonials, ...leftTestimonials].map((t, idx) => (
+              <TestimonialCard
+                key={`left-${t.id}-${idx}`}
+                testimonial={t}
+                direction="left"
+              />
+            ))}
+          </div>
+        </div>
+
+        {/* Right column - Patients */}
+        <div
+          className={`${testimonialStyles.columnContainer} ${testimonialStyles.rightColumnBorder}`}
+        >
+          <div
+            className={`${testimonialStyles.columnHeader} ${testimonialStyles.rightColumnHeader}`}
+          >
             🧑‍💼 Patients
+          </div>
+          <div ref={scrollRefRight} className={testimonialStyles.scrollContainer}>
+            {[...rightTestimonials, ...rightTestimonials].map((t, idx) => (
+              <TestimonialCard
+                key={`right-${t.id}-${idx}`}
+                testimonial={t}
+                direction="right"
+              />
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <style>{testimonialStyles.animationStyles}</style>
+    </section>
+  );
+};
+
+export default Testimonial;

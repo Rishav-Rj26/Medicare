@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useParams, useLocation } from "react-router-dom";
 import {
   Calendar,
@@ -9,8 +9,7 @@ import {
   BadgeIndianRupee,
 } from "lucide-react";
 import { dashboardStyles } from "../assets/dummyStyles";
-
-const API_BASE = "http://localhost:4000";
+import { API_BASE, getDoctorAuthHeaders } from "../utils/api";
 
 function parseDateTime(date, time) {
   return new Date(`${date}T${time}:00`);
@@ -142,27 +141,23 @@ function normalizeAppointment(a) {
 
 export default function DashboardPage({ apiBase }) {
   const params = useParams();
-  const location = useLocation();
+  useLocation();
 
   const [appointments, setAppointments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  location.search;
   const API = apiBase || API_BASE;
 
   const doctorId = params.id;
 
-  async function fetchAppointments() {
-    setLoading(true);
-    setError(null);
+  const loadAppointmentsData = useCallback(async () => {
     try {
       const basePath = `${API}/api/appointments/doctor/${encodeURIComponent(
         doctorId,
       )}`;
-      const url = `${basePath}`;
-      console.log(url);
-
-      const res = await fetch(url);
+      const res = await fetch(basePath, {
+        headers: getDoctorAuthHeaders(),
+      });
 
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
@@ -182,6 +177,7 @@ export default function DashboardPage({ apiBase }) {
         .filter(Boolean);
 
       setAppointments(normalized);
+      setError(null);
     } catch (err) {
       console.error("fetchAppointments:", err);
       setError(err.message || "Failed to load appointments");
@@ -189,10 +185,57 @@ export default function DashboardPage({ apiBase }) {
     } finally {
       setLoading(false);
     }
+  }, [API, doctorId]);
+
+  function fetchAppointments() {
+    setLoading(true);
+    setError(null);
+    loadAppointmentsData();
   }
 
   useEffect(() => {
-    fetchAppointments();
+    let mounted = true;
+    async function init() {
+      try {
+        const basePath = `${API}/api/appointments/doctor/${encodeURIComponent(
+          doctorId,
+        )}`;
+        const res = await fetch(basePath, {
+          headers: getDoctorAuthHeaders(),
+        });
+        if (!res.ok) {
+          const body = await res.json().catch(() => ({}));
+          throw new Error(
+            body?.message || `Failed to fetch appointments (${res.status})`,
+          );
+        }
+        const body = await res.json();
+        const list = Array.isArray(body.appointments)
+          ? body.appointments
+          : Array.isArray(body)
+            ? body
+            : (body.items ?? body.data ?? []);
+        const normalized = (Array.isArray(list) ? list : [])
+          .map(normalizeAppointment)
+          .filter(Boolean);
+        if (mounted) {
+          setAppointments(normalized);
+          setError(null);
+        }
+      } catch (err) {
+        if (mounted) {
+          console.error("fetchAppointments:", err);
+          setError(err.message || "Failed to load appointments");
+          setAppointments([]);
+        }
+      } finally {
+        if (mounted) setLoading(false);
+      }
+    }
+    init();
+    return () => {
+      mounted = false;
+    };
   }, [API, doctorId]);
 
   const sorted = useMemo(() => {
@@ -227,7 +270,7 @@ export default function DashboardPage({ apiBase }) {
     try {
       const res = await fetch(`${API}/api/appointments/${id}`, {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
+        headers: getDoctorAuthHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ status: backendStatus }),
       });
       if (!res.ok) {
@@ -281,7 +324,7 @@ export default function DashboardPage({ apiBase }) {
     try {
       const res = await fetch(`${API}/api/appointments/${id}`, {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
+        headers: getDoctorAuthHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ date: newDate, time: time12 }),
       });
       if (!res.ok) {
@@ -407,7 +450,29 @@ export default function DashboardPage({ apiBase }) {
             </div>
           </div>
 
-          {/* Cards grid */}
+          {/* Error / Loading / Empty / Cards grid */}
+          {error && (
+            <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-sm flex items-center justify-between">
+              <span>{error}</span>
+              <button
+                type="button"
+                onClick={fetchAppointments}
+                className="px-3 py-1 rounded-full bg-rose-600 text-white text-xs font-semibold"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+
+          {loading ? (
+            <div className="py-10 text-center text-emerald-700 text-sm">
+              Loading appointments...
+            </div>
+          ) : !error && top8.length === 0 ? (
+            <div className="py-10 text-center text-emerald-700 text-sm">
+              No appointments found yet.
+            </div>
+          ) : (
           <div className={dashboardStyles.cardsGrid}>
             {top8.map((a) => (
               <div key={a.id} className={dashboardStyles.appointmentCard}>
@@ -485,6 +550,7 @@ export default function DashboardPage({ apiBase }) {
               </div>
             ))}
           </div>
+          )}
 
           <div className={dashboardStyles.showMoreContainer}>
             <Link
@@ -621,7 +687,7 @@ function RescheduleButton({ appointment, onReschedule }) {
   const [editing, setEditing] = useState(false);
   const [date, setDate] = useState("");
   const [time, setTime] = useState("09:00");
-  const minDate = React.useMemo(() => {
+  const minDate = useMemo(() => {
     const d = new Date();
     const y = d.getFullYear();
     const m = String(d.getMonth() + 1).padStart(2, "0");
@@ -629,13 +695,13 @@ function RescheduleButton({ appointment, onReschedule }) {
     return `${y}-${m}-${day}`;
   }, []);
 
-  React.useEffect(() => {
+  function openEdit() {
     const apptRaw = appointment.date ? String(appointment.date) : "";
     const apptDate = apptRaw.slice(0, 10);
-
     setDate(apptDate && apptDate >= minDate ? apptDate : minDate);
     setTime(appointment.time || "09:00");
-  }, [appointment.date, appointment.time, minDate]);
+    setEditing(true);
+  }
 
   function save() {
     if (!date || !time) return;
@@ -660,7 +726,7 @@ function RescheduleButton({ appointment, onReschedule }) {
       {!editing ? (
         <div className="flex justify-end">
           <button
-            onClick={() => setEditing(true)}
+            onClick={openEdit}
             disabled={terminal}
             title={
               terminal ? "Cannot reschedule completed/cancelled" : "Reschedule"

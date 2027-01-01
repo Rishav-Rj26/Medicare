@@ -1,3 +1,9 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useParams } from "react-router-dom";
+import { Calendar, Phone, Search, X } from "lucide-react";
+import { listPageStyles } from "../assets/dummyStyles";
+import { API_BASE, getDoctorAuthHeaders } from "../utils/api";
+
 function parseDateTime(date, time) {
   return new Date(`${date}T${time}:00`);
 }
@@ -95,12 +101,12 @@ function normalizeAppointment(a) {
     (a.hour != null
       ? `${String(a.hour).padStart(2, "0")}:${String(a.minute || 0).padStart(
           2,
-          "0",
+          "0"
         )}`
       : "");
   const time = to24HourFromMaybe12(rawTime);
   const status = backendToFrontendStatus(
-    a.status || a.payment?.status || "pending",
+    a.status || a.payment?.status || "pending"
   );
   return {
     id,
@@ -220,12 +226,13 @@ function RescheduleButton({ appointment, onReschedule }) {
     return `${y}-${m}-${day}`;
   }, []);
 
-  useEffect(() => {
+  function openEdit() {
     const apptRaw = appointment.date ? String(appointment.date) : "";
     const apptDate = apptRaw.slice(0, 10);
     setDate(apptDate && apptDate >= minDate ? apptDate : minDate);
     setTime(appointment.time || "09:00");
-  }, [appointment.date, appointment.time, minDate]);
+    setEditing(true);
+  }
 
   function save() {
     if (!date || !time) return;
@@ -250,7 +257,7 @@ function RescheduleButton({ appointment, onReschedule }) {
       {!editing ? (
         <div className="flex justify-end">
           <button
-            onClick={() => setEditing(true)}
+            onClick={openEdit}
             disabled={terminal}
             title={
               terminal ? "Cannot reschedule completed/cancelled" : "Reschedule"
@@ -293,6 +300,7 @@ function RescheduleButton({ appointment, onReschedule }) {
   );
 }
 
+export default function ListPage() {
   const [appointments, setAppointments] = useState([]);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
@@ -301,19 +309,20 @@ function RescheduleButton({ appointment, onReschedule }) {
   const params = useParams();
   const doctorId = params.id;
 
-  async function fetchAppointments() {
-    setLoading(true);
-    setError(null);
+  const loadAppointmentsData = useCallback(async () => {
+    if (!doctorId) return;
     try {
       const url = `${API_BASE}/api/appointments/doctor/${encodeURIComponent(
-        doctorId,
+        doctorId
       )}`;
 
-      const res = await fetch(url);
+      const res = await fetch(url, {
+        headers: getDoctorAuthHeaders(),
+      });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
         throw new Error(
-          body?.message || `Failed to fetch appointments (${res.status})`,
+          body?.message || `Failed to fetch appointments (${res.status})`
         );
       }
       const body = await res.json();
@@ -326,6 +335,7 @@ function RescheduleButton({ appointment, onReschedule }) {
         .map(normalizeAppointment)
         .filter(Boolean);
       setAppointments(normalized);
+      setError(null);
     } catch (err) {
       console.error("fetchAppointments:", err);
       setError(err.message || "Failed to load appointments");
@@ -333,11 +343,59 @@ function RescheduleButton({ appointment, onReschedule }) {
     } finally {
       setLoading(false);
     }
+  }, [doctorId]);
+
+  function fetchAppointments() {
+    setLoading(true);
+    setError(null);
+    loadAppointmentsData();
   }
 
   useEffect(() => {
-    fetchAppointments();
-  }, []);
+    if (!doctorId) return;
+    let mounted = true;
+    async function init() {
+      try {
+        const url = `${API_BASE}/api/appointments/doctor/${encodeURIComponent(
+          doctorId
+        )}`;
+        const res = await fetch(url, {
+          headers: getDoctorAuthHeaders(),
+        });
+        if (!res.ok) {
+          const body = await res.json().catch(() => ({}));
+          throw new Error(
+            body?.message || `Failed to fetch appointments (${res.status})`
+          );
+        }
+        const body = await res.json();
+        const list = Array.isArray(body.appointments)
+          ? body.appointments
+          : Array.isArray(body)
+            ? body
+            : (body.items ?? body.data ?? []);
+        const normalized = (Array.isArray(list) ? list : [])
+          .map(normalizeAppointment)
+          .filter(Boolean);
+        if (mounted) {
+          setAppointments(normalized);
+          setError(null);
+        }
+      } catch (err) {
+        if (mounted) {
+          console.error("fetchAppointments:", err);
+          setError(err.message || "Failed to load appointments");
+          setAppointments([]);
+        }
+      } finally {
+        if (mounted) setLoading(false);
+      }
+    }
+    init();
+    return () => {
+      mounted = false;
+    };
+  }, [doctorId]);
 
   async function updateStatusRemote(id, newStatus) {
     const appt = appointments.find((p) => p.id === id);
@@ -347,19 +405,19 @@ function RescheduleButton({ appointment, onReschedule }) {
     const backendStatus = frontendToBackendStatus(newStatus);
 
     setAppointments((prev) =>
-      prev.map((p) => (p.id === id ? { ...p, status: newStatus } : p)),
+      prev.map((p) => (p.id === id ? { ...p, status: newStatus } : p))
     );
 
     try {
       const res = await fetch(`${API_BASE}/api/appointments/${id}`, {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
+        headers: getDoctorAuthHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ status: backendStatus }),
       });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
         throw new Error(
-          body?.message || `Status update failed (${res.status})`,
+          body?.message || `Status update failed (${res.status})`
         );
       }
       const body = await res.json();
@@ -370,16 +428,16 @@ function RescheduleButton({ appointment, onReschedule }) {
             ? normalizeAppointment(updated) || {
                 ...p,
                 status: backendToFrontendStatus(
-                  updated.status || backendStatus,
+                  updated.status || backendStatus
                 ),
               }
-            : p,
-        ),
+            : p
+        )
       );
     } catch (err) {
       console.error("updateStatusRemote:", err);
       setAppointments((prev) =>
-        prev.map((p) => (p.id === id ? { ...p, status: appt.status } : p)),
+        prev.map((p) => (p.id === id ? { ...p, status: appt.status } : p))
       );
       setError(err.message || "Failed to update status");
     }
@@ -396,14 +454,14 @@ function RescheduleButton({ appointment, onReschedule }) {
       prev.map((p) =>
         p.id === id
           ? { ...p, date: newDate, time: newTime24, status: "rescheduled" }
-          : p,
-      ),
+          : p
+      )
     );
 
     try {
       const res = await fetch(`${API_BASE}/api/appointments/${id}`, {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
+        headers: getDoctorAuthHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ date: newDate, time: time12 }),
       });
       if (!res.ok) {
@@ -420,11 +478,11 @@ function RescheduleButton({ appointment, onReschedule }) {
                 date: newDate,
                 time: newTime24,
                 status: backendToFrontendStatus(
-                  updated.status || "Rescheduled",
+                  updated.status || "Rescheduled"
                 ),
               }
-            : p,
-        ),
+            : p
+        )
       );
     } catch (err) {
       console.error("rescheduleRemote:", err);
@@ -446,13 +504,48 @@ function RescheduleButton({ appointment, onReschedule }) {
       .filter((a) =>
         search
           ? (a.patient || "").toLowerCase().includes(search.toLowerCase())
-          : true,
+          : true
       )
       .filter((a) => (statusFilter ? a.status === statusFilter : true))
       .sort(
-        (a, b) => parseDateTime(b.date, b.time) - parseDateTime(a.date, a.time),
+        (a, b) => parseDateTime(b.date, b.time) - parseDateTime(a.date, a.time)
       );
   }, [appointments, search, statusFilter]);
+
+  return (
+    <div className={listPageStyles.pageContainer}>
+      <div className={listPageStyles.contentWrapper}>
+        <div className={listPageStyles.headerContainer}>
+          <div>
+            <h1 className={listPageStyles.headerTitle}>All Appointments</h1>
+            <p className={listPageStyles.headerSubtitle}>
+              Manage patient appointments, statuses, and rescheduling
+            </p>
+          </div>
+
+          <div className={listPageStyles.searchFilterContainer}>
+            <div className={listPageStyles.searchContainer}>
+              <div className={listPageStyles.searchIconContainer}>
+                <Search className={listPageStyles.searchIcon} />
+              </div>
+              <input
+                type="text"
+                placeholder="Search by patient name..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className={listPageStyles.searchInput}
+              />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch("")}
+                  className={listPageStyles.clearSearchButton}
+                  aria-label="Clear search"
+                >
+                  <X className={listPageStyles.clearSearchIcon} />
+                </button>
+              )}
+            </div>
 
             <select
               value={statusFilter}
@@ -461,20 +554,125 @@ function RescheduleButton({ appointment, onReschedule }) {
               title="Filter by status"
             >
               <option value="">All</option>
+              <option value="pending">Pending</option>
+              <option value="confirmed">Confirmed</option>
               <option value="complete">Completed</option>
               <option value="cancelled">Cancelled</option>
               <option value="rescheduled">Rescheduled</option>
             </select>
+          </div>
+        </div>
 
+        {loading && (
+          <div className={listPageStyles.loadingContainer}>
+            Loading appointments...
+          </div>
+        )}
 
-    <div className={listPageStyles.dateTimeSection}>
+        {error && (
+          <div className={listPageStyles.errorContainer}>
+            <p>{error}</p>
+            <button
+              type="button"
+              onClick={fetchAppointments}
+              className="mt-2 px-4 py-1.5 rounded-full bg-emerald-600 text-white text-xs font-semibold"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
+        {!loading && !error && filtered.length === 0 ? (
+          <div className={listPageStyles.loadingContainer}>
+            No appointments match your current filter.
+          </div>
+        ) : (
+          <div className={listPageStyles.appointmentsGrid}>
+            {filtered.map((a) => (
+              <div key={a.id} className={listPageStyles.appointmentCard}>
+                <div className={listPageStyles.cardHeader}>
+                  <div className={listPageStyles.cardAvatar}>
+                    {a.doctorImage ? (
+                      <img
+                        src={a.doctorImage}
+                        alt={a.doctorName || a.patient}
+                        className={listPageStyles.cardAvatarImage}
+                        onError={(e) =>
+                          (e.currentTarget.style.display = "none")
+                        }
+                      />
+                    ) : (
+                      <span className={listPageStyles.cardAvatarFallback}>
+                        {(a.patient || "P").charAt(0)}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className={listPageStyles.cardContent}>
+                    <div className={listPageStyles.cardPatientName}>
+                      {a.patient}
+                    </div>
+                    <div className={listPageStyles.cardPatientInfo}>
+                      {a.age ? `${a.age} yrs` : "—"} &middot;{" "}
+                      {a.gender || "—"}
+                    </div>
+                    {a.doctorName && (
+                      <div className={listPageStyles.cardDoctorInfo}>
+                        <span className={listPageStyles.cardDoctorName}>
+                          {a.doctorName}
+                        </span>
+                      </div>
+                    )}
+                    {a.speciality && (
+                      <div className={listPageStyles.cardSpeciality}>
+                        {a.speciality}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className={listPageStyles.dateTimeSection}>
                   <div className={listPageStyles.dateTimeContainer}>
                     <Calendar className={listPageStyles.calendarIcon} />
                     <span className={listPageStyles.dateText}>
                       {formatDate(a.date)}
                     </span>
-                    <span className=" sm:inline">:</span>
+                    <span className="sm:inline">:</span>
                     <span>{formatTimeAMPM(a.time)}</span>
                   </div>
                   <div className={listPageStyles.feeText}>₹{a.fee}</div>
                 </div>
+
+                <div className={listPageStyles.contactStatusSection}>
+                  <div className={listPageStyles.phoneContainer}>
+                    <Phone className={listPageStyles.phoneIcon} />
+                    <span className={listPageStyles.phoneNumber}>
+                      {a.mobile}
+                    </span>
+                  </div>
+
+                  <div className={listPageStyles.statusContainer}>
+                    <StatusBadge status={a.status} />
+                    <StatusSelect
+                      appointment={a}
+                      onChange={(s) => updateStatus(a.id, s)}
+                    />
+                  </div>
+                </div>
+
+                <div className={listPageStyles.rescheduleContainer}>
+                  <RescheduleButton
+                    appointment={a}
+                    onReschedule={(newDate, newTime) =>
+                      updateDateTime(a.id, newDate, newTime)
+                    }
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

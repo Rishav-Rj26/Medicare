@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import {
   Edit2,
@@ -20,9 +20,10 @@ import {
   AlertCircle,
   BadgeIndianRupee,
 } from "lucide-react";
-import { editProfilePageStyles, iconSize } from "../assets/dummyStyles";
+import { editProfilePageStyles } from "../assets/dummyStyles";
+import { API_BASE as ROOT_API_BASE, DOCTOR_TOKEN_KEY } from "../utils/api";
 
-const STORAGE_KEY = "doctorToken_v1";
+const STORAGE_KEY = DOCTOR_TOKEN_KEY;
 
 function parse12HourTimeToMinutes(t) {
   if (!t) return 0;
@@ -56,12 +57,13 @@ function dedupeAndSortSchedule(schedule = {}) {
 
 export default function EditProfilePage({ apiBase }) {
   const { id } = useParams();
-  const navigate = useNavigate();
-  const API_BASE = "http://localhost:4000/api/doctors";
+  useNavigate();
+  const API_BASE = `${(apiBase || ROOT_API_BASE).replace(/\/$/, "")}/api/doctors`;
 
   const [doc, setDoc] = useState(null);
   const [editing, setEditing] = useState(false);
   const [imagePreview, setImagePreview] = useState("");
+  const imagePreviewRef = useRef("");
   const [localImageFile, setLocalImageFile] = useState(null);
   const [saveMessage, setSaveMessage] = useState(null);
   const [toasts, setToasts] = useState([]);
@@ -69,18 +71,30 @@ export default function EditProfilePage({ apiBase }) {
 
   const styles = editProfilePageStyles;
 
+  const addToast = useCallback((text, type = "success") => {
+    const idt = Date.now() + Math.random();
+    const t = { id: idt, text, type };
+    setToasts((prev) => [t, ...prev.slice(0, 2)]);
+    setTimeout(
+      () => setToasts((prev) => prev.filter((it) => it.id !== idt)),
+      3000,
+    );
+  }, []);
+
+  useEffect(() => {
+    imagePreviewRef.current = imagePreview;
+  }, [imagePreview]);
+
   useEffect(() => {
     let cancelled = false;
     async function fetchDoctor() {
       try {
-        setLoading(true);
         const res = await fetch(`${API_BASE}/${id}`);
         const json = await res.json();
         if (!res.ok) throw new Error(json?.message || "Failed to fetch doctor");
         const d = json.data || json || {};
         d.schedule = dedupeAndSortSchedule(d.schedule || {});
-        d.imageUrl =
-          d.imageUrl || d.image || d.imageUrl === null ? d.imageUrl : d.image;
+        d.imageUrl = d.imageUrl || d.image || "";
         if (!cancelled) {
           setDoc(d);
           setImagePreview(d.imageUrl || "");
@@ -96,20 +110,10 @@ export default function EditProfilePage({ apiBase }) {
     if (id) fetchDoctor();
     return () => {
       cancelled = true;
-      if (imagePreview && imagePreview.startsWith("blob:"))
-        URL.revokeObjectURL(imagePreview);
+      if (imagePreviewRef.current && imagePreviewRef.current.startsWith("blob:"))
+        URL.revokeObjectURL(imagePreviewRef.current);
     };
-  }, [id]);
-
-  const addToast = (text, type = "success") => {
-    const idt = Date.now() + Math.random();
-    const t = { id: idt, text, type };
-    setToasts((prev) => [t, ...prev.slice(0, 2)]);
-    setTimeout(
-      () => setToasts((prev) => prev.filter((it) => it.id !== idt)),
-      3000,
-    );
-  };
+  }, [id, API_BASE, addToast]);
 
   const addDate = (dateStr) => {
     if (!dateStr) return;

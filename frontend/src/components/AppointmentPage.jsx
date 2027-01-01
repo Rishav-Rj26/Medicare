@@ -1,3 +1,24 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { useAuth, useClerk } from "@clerk/react";
+import toast from "react-hot-toast";
+import {
+  Bell,
+  CalendarDays,
+  CheckCircle,
+  Clock,
+  CreditCard,
+  Wallet,
+  XCircle,
+} from "lucide-react";
+import {
+  appointmentPageStyles,
+  badgeStyles,
+  cardStyles,
+  iconSize,
+} from "../assets/dummyStyles";
+import { API } from "../utils/api";
+
 function pad(n) {
   return String(n ?? 0).padStart(2, "0");
 }
@@ -24,7 +45,7 @@ function parseDateTime(dateStr, timeStr) {
       Dec: 11,
     };
     const month = months[m];
-    let [t, ampm] = (timeStr || "").split(" ");
+    const [t, ampm] = (timeStr || "").split(" ");
     let [hh, mm] = (t || "0:00").split(":");
     hh = Number(hh || 0);
     mm = Number(mm || 0);
@@ -53,7 +74,7 @@ function computeStatus(item) {
     ) {
       const dt = parseDateTime(
         item.rescheduledTo.date,
-        item.rescheduledTo.time,
+        item.rescheduledTo.time
       );
       if (now >= dt) return "Completed";
     }
@@ -124,43 +145,31 @@ const StatusBadge = ({ itemStatus }) => {
   );
 };
 
+const AppointmentPage = () => {
   const { isLoaded, isSignedIn, getToken } = useAuth();
-  const { user } = useUser();
+  const clerk = useClerk();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const [loadingDoctors, setLoadingDoctors] = useState(false);
   const [loadingServices, setLoadingServices] = useState(false);
 
   const [doctorAppts, setDoctorAppts] = useState([]);
   const [serviceAppts, setServiceAppts] = useState([]);
-
-  const [appointmentsRaw, setAppointmentsRaw] = useState({
-    doctors: [],
-    services: [],
-  });
   const [error, setError] = useState(null);
+  const [cancelingId, setCancelingId] = useState(null);
 
   const loadDoctorAppointments = useCallback(async () => {
-    if (!isLoaded) return;
+    if (!isLoaded || !isSignedIn) {
+      setDoctorAppts([]);
+      return;
+    }
     setLoadingDoctors(true);
     setError(null);
 
-    let token = null;
     try {
-      token = await getToken();
-      console.log(
-        "Clerk token (frontend):",
-        token ? `${token.slice(0, 20)}...` : null,
-      );
-    } catch (err) {
-      console.error("Failed to get Clerk token (frontend):", err);
-    }
-
-    const headers = token ? { Authorization: `Bearer ${token}` } : {};
-    console.log("Outgoing headers for /api/appointments/me:", headers);
-
-    try {
+      const token = await getToken();
+      const headers = token ? { Authorization: `Bearer ${token}` } : {};
       const resp = await API.get("/api/appointments/me", { headers });
-      console.log("Response from /api/appointments/me:", resp?.data);
 
       const fetched =
         resp?.data?.appointments ?? resp?.data?.data ?? resp?.data ?? [];
@@ -175,144 +184,143 @@ const StatusBadge = ({ itemStatus }) => {
       });
 
       setDoctorAppts(doctors);
-      setAppointmentsRaw((p) => ({ ...p, doctors: doctors }));
     } catch (err) {
       console.error(
         "Error calling /api/appointments/me:",
-        err?.response?.data || err.message || err,
+        err?.response?.data || err.message || err
       );
-
-      if (user?.id) {
-        try {
-          console.log("Attempting debug request with ?createdBy=", user.id);
-          const debugResp = await API.get(
-            `/api/appointments/me?createdBy=${user.id}`,
-            { headers },
-          );
-          console.log("Debug fallback response:", debugResp?.data);
-
-          const fetched =
-            debugResp?.data?.appointments ??
-            debugResp?.data?.data ??
-            debugResp?.data ??
-            [];
-          const arr = Array.isArray(fetched) ? fetched : [];
-          const doctors = arr.filter(
-            (a) =>
-              (a.doctorId !== undefined && a.doctorId !== null) ||
-              !!a.doctorName ||
-              !a.serviceId,
-          );
-          setDoctorAppts(doctors);
-          setAppointmentsRaw((p) => ({ ...p, doctors }));
-        } catch (err2) {
-          console.error(
-            "Debug fallback failed (doctors):",
-            err2?.response?.data || err2.message || err2,
-          );
-          setError((prev) =>
-            prev
-              ? prev + " | Doctors failed"
-              : "Failed to load doctor appointments. Check console.",
-          );
-          setDoctorAppts([]);
-        }
-      } else {
-        setError((prev) =>
-          prev
-            ? prev + " | No user id for doctors"
-            : "Failed to load doctor appointments and no user id available for debug fallback.",
-        );
-        setDoctorAppts([]);
-      }
+      setError(
+        err?.response?.data?.message || "Failed to load doctor appointments."
+      );
+      setDoctorAppts([]);
     } finally {
       setLoadingDoctors(false);
     }
-  }, [isLoaded, getToken, user]);
+  }, [isLoaded, isSignedIn, getToken]);
 
   const loadServiceAppointments = useCallback(async () => {
-    if (!isLoaded) return;
-    setLoadingServices(true);
-    setError(null);
-
-    let token = null;
-    try {
-      token = await getToken();
-    } catch (err) {
-      console.error("Failed to get Clerk token (frontend): err", err);
+    if (!isLoaded || !isSignedIn) {
+      setServiceAppts([]);
+      return;
     }
-    const headers = token ? { Authorization: `Bearer ${token}` } : {};
-    console.log("Outgoing headers for /api/service-appointments/me:", headers);
+    setLoadingServices(true);
 
     try {
+      const token = await getToken();
+      const headers = token ? { Authorization: `Bearer ${token}` } : {};
       const resp = await API.get("/api/service-appointments/me", { headers });
-      console.log("Response from /api/service-appointments/me:", resp?.data);
 
       const fetched =
         resp?.data?.appointments ?? resp?.data?.data ?? resp?.data ?? [];
       const arr = Array.isArray(fetched) ? fetched : [];
-      console.log(arr);
-
       setServiceAppts(arr);
-      setAppointmentsRaw((p) => ({ ...p, services: arr }));
     } catch (err) {
       console.error(
         "Error calling /api/service-appointments/me:",
-        err?.response?.data || err.message || err,
+        err?.response?.data || err.message || err
       );
-
-      if (user?.id) {
-        try {
-          console.log("Attempting debug request with ?createdBy=", user.id);
-          const debugResp = await API.get(
-            `/api/service-appointments/me?createdBy=${user.id}`,
-            { headers },
-          );
-          console.log("Debug fallback response (services):", debugResp?.data);
-
-          const fetched =
-            debugResp?.data?.appointments ??
-            debugResp?.data?.data ??
-            debugResp?.data ??
-            [];
-          const arr = Array.isArray(fetched) ? fetched : [];
-          setServiceAppts(arr);
-          setAppointmentsRaw((p) => ({ ...p, services: arr }));
-        } catch (err2) {
-          console.error(
-            "Debug fallback failed (services):",
-            err2?.response?.data || err2.message || err2,
-          );
-          setError((prev) =>
-            prev
-              ? prev + " | Services failed"
-              : "Failed to load service appointments. Check console.",
-          );
-          setServiceAppts([]);
-        }
-      } else {
-        setError((prev) =>
-          prev
-            ? prev + " | No user id for services"
-            : "Failed to load service appointments and no user id available for debug fallback.",
-        );
-        setServiceAppts([]);
-      }
+      setError((prev) =>
+        prev
+          ? `${prev} | Failed to load service appointments.`
+          : err?.response?.data?.message ||
+            "Failed to load service appointments."
+      );
+      setServiceAppts([]);
     } finally {
       setLoadingServices(false);
     }
-  }, [isLoaded, getToken, user]);
+  }, [isLoaded, isSignedIn, getToken]);
 
+  // Confirm Stripe Checkout return if ?session_id= is present
   useEffect(() => {
-    loadDoctorAppointments();
-    loadServiceAppointments();
+    if (!isLoaded || !isSignedIn) return;
+    const sessionId = searchParams.get("session_id");
+    const paymentStatus = searchParams.get("payment_status");
+    const type = searchParams.get("type");
+
+    if (!sessionId && !paymentStatus) return;
+
+    let cancelled = false;
+    async function confirmAndRefresh() {
+      if (sessionId && paymentStatus === "Paid") {
+        try {
+          const token = await getToken();
+          const headers = token ? { Authorization: `Bearer ${token}` } : {};
+          const endpoint =
+            type === "service"
+              ? `/api/service-appointments/confirm?session_id=${encodeURIComponent(sessionId)}`
+              : `/api/appointments/confirm?session_id=${encodeURIComponent(sessionId)}`;
+          await API.get(endpoint, { headers });
+          if (!cancelled) {
+            toast.success("Payment verified and appointment confirmed!");
+          }
+        } catch (err) {
+          console.error("Stripe confirmation error:", err);
+          if (!cancelled) {
+            toast.error("Could not verify payment status yet.");
+          }
+        }
+      } else if (paymentStatus === "Canceled") {
+        toast.error("Payment was canceled.");
+      }
+
+      if (!cancelled) {
+        setSearchParams({}, { replace: true });
+        loadDoctorAppointments();
+        loadServiceAppointments();
+      }
+    }
+
+    confirmAndRefresh();
+    return () => {
+      cancelled = true;
+    };
   }, [
     isLoaded,
     isSignedIn,
-    user,
+    searchParams,
+    setSearchParams,
+    getToken,
     loadDoctorAppointments,
     loadServiceAppointments,
   ]);
+
+  useEffect(() => {
+    if (!isLoaded) return;
+    if (!isSignedIn) {
+      setDoctorAppts([]);
+      setServiceAppts([]);
+      return;
+    }
+    loadDoctorAppointments();
+    loadServiceAppointments();
+  }, [isLoaded, isSignedIn, loadDoctorAppointments, loadServiceAppointments]);
+
+  const handleCancel = async (id, kind) => {
+    if (cancelingId) return;
+    setCancelingId(id);
+    try {
+      const token = await getToken();
+      const headers = token ? { Authorization: `Bearer ${token}` } : {};
+      const url =
+        kind === "service"
+          ? `/api/service-appointments/${encodeURIComponent(id)}/cancel`
+          : `/api/appointments/${encodeURIComponent(id)}/cancel`;
+      await API.patch(url, {}, { headers });
+      toast.success("Appointment canceled.");
+      if (kind === "service") {
+        await loadServiceAppointments();
+      } else {
+        await loadDoctorAppointments();
+      }
+    } catch (err) {
+      toast.error(
+        err?.response?.data?.message || "Failed to cancel appointment."
+      );
+    } finally {
+      setCancelingId(null);
+    }
+  };
 
   function normalizeRescheduled(rt) {
     if (!rt) return null;
@@ -346,6 +354,7 @@ const StatusBadge = ({ itemStatus }) => {
           doctorObj.imageUrl ||
           doctorObj.image ||
           doctorObj.avatar ||
+          a.doctorImageUrl ||
           a.doctorImage?.url ||
           a.doctorImage ||
           "";
@@ -353,12 +362,14 @@ const StatusBadge = ({ itemStatus }) => {
           (doctorObj.name && String(doctorObj.name).trim()) ||
           (a.doctorName && String(a.doctorName).trim()) ||
           (a.doctor && String(a.doctor).trim()) ||
-          (a.patientName && String(a.patientName).trim()) ||
           "Doctor";
 
         const patientName = a.patientName || a.patient || "Patient";
         const specialization =
-          doctorObj.specialization || a.specialization || a.speciality || "";
+          doctorObj.specialization ||
+          a.speciality ||
+          a.specialization ||
+          "Specialist";
         const experience = doctorObj.experience || a.experience || "";
         const date = a.date || "";
         let time = a.time || "";
@@ -379,7 +390,7 @@ const StatusBadge = ({ itemStatus }) => {
           a.rescheduledTo || {
             date: a.rescheduledDate,
             time: a.rescheduledTime,
-          },
+          }
         );
 
         return {
@@ -409,6 +420,7 @@ const StatusBadge = ({ itemStatus }) => {
           svc.imageUrl ||
           svc.image ||
           svc.imageSmall ||
+          s.serviceImageUrl ||
           s.serviceImage?.url ||
           s.serviceImage ||
           "";
@@ -448,47 +460,208 @@ const StatusBadge = ({ itemStatus }) => {
       .map((x) => ({ ...x, status: computeStatus(x) }));
   }, [serviceAppts]);
 
+  if (!isLoaded) {
+    return (
+      <div className={appointmentPageStyles.pageContainer}>
+        <p className={appointmentPageStyles.loadingText}>
+          Checking authentication...
+        </p>
+      </div>
+    );
+  }
 
-                    src={item.image || "/placeholder-doctor.png"}
-   
-
-  <div className={appointmentPageStyles.serviceGrid}>
-          {serviceData.map((srv) => (
-            <div key={srv.id} className={cardStyles.serviceCard}>
-              <div className={cardStyles.serviceImageContainer}>
-                <img
-                  src={srv.image || "/placeholder-service.png"}
-                  alt={srv.name}
-                  className={cardStyles.image}
-                  loading="lazy"
-                />
-              </div>
-
-              <h3 className={cardStyles.serviceName}>{srv.name}</h3>
-
-              <p className={cardStyles.price}>₹{srv.price}</p>
-
-              <p className={cardStyles.serviceDateContainer}>
-                <CalendarDays className={iconSize.medium} /> {srv.date}
-              </p>
-
-              <p className={cardStyles.serviceTimeContainer}>
-                <Clock className={iconSize.medium} /> {srv.time}
-              </p>
-
-              <div className={cardStyles.badgesContainer}>
-                <PaymentBadge payment={srv.payment} />
-                <StatusBadge itemStatus={srv.status} />
-              </div>
-
-              {srv.status === "Rescheduled" && srv.rescheduledTo ? (
-                <div className={cardStyles.serviceRescheduledText}>
-                  Rescheduled to{" "}
-                  <span className={cardStyles.rescheduledSpan}>
-                    {srv.rescheduledTo.date} : {srv.rescheduledTo.time}
-                  </span>
-                </div>
-              ) : null}
-            </div>
-          ))}
+  if (!isSignedIn) {
+    return (
+      <div className={appointmentPageStyles.pageContainer}>
+        <div className={`${appointmentPageStyles.maxWidthContainer} text-center py-16`}>
+          <h1 className={appointmentPageStyles.doctorTitle}>My Appointments</h1>
+          <p className={appointmentPageStyles.emptyStateText}>
+            Please sign in to view and manage your doctor and service
+            appointments.
+          </p>
+          <button
+            type="button"
+            onClick={() => clerk.openSignIn()}
+            className="mt-4 px-6 py-2.5 rounded-full bg-emerald-600 text-white font-semibold hover:bg-emerald-700 transition"
+          >
+            Sign In
+          </button>
         </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className={appointmentPageStyles.pageContainer}>
+      <div className={appointmentPageStyles.maxWidthContainer}>
+        {error && (
+          <div className="mb-6 p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-center">
+            <p className="text-sm font-medium">{error}</p>
+            <button
+              type="button"
+              onClick={() => {
+                loadDoctorAppointments();
+                loadServiceAppointments();
+              }}
+              className="mt-2 px-4 py-1.5 rounded-full bg-rose-600 text-white text-xs font-semibold"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
+        {/* Doctor Appointments */}
+        <h1 className={appointmentPageStyles.doctorTitle}>
+          Doctor Appointments
+        </h1>
+
+        {loadingDoctors ? (
+          <p className={appointmentPageStyles.loadingText}>
+            Loading doctor appointments...
+          </p>
+        ) : appointmentData.length === 0 ? (
+          <p className={appointmentPageStyles.emptyStateText}>
+            No doctor appointments booked yet.
+          </p>
+        ) : (
+          <div className={appointmentPageStyles.doctorGrid}>
+            {appointmentData.map((item) => {
+              const canCancel =
+                item.status !== "Completed" && item.status !== "Canceled";
+              return (
+                <div key={item.id} className={cardStyles.doctorCard}>
+                  <div className={cardStyles.doctorImageContainer}>
+                    <img
+                      src={item.image || "/placeholder-doctor.png"}
+                      alt={item.doctor}
+                      className={cardStyles.image}
+                      loading="lazy"
+                      onError={(e) => {
+                        e.currentTarget.onerror = null;
+                        e.currentTarget.src = "/placeholder-doctor.png";
+                      }}
+                    />
+                  </div>
+
+                  <h3 className={cardStyles.doctorName}>{item.doctor}</h3>
+                  <p className={cardStyles.specialization}>
+                    {item.specialization}
+                  </p>
+
+                  <p className={cardStyles.dateContainer}>
+                    <CalendarDays className={iconSize.medium} /> {item.date}
+                  </p>
+                  <p className={cardStyles.timeContainer}>
+                    <Clock className={iconSize.medium} /> {item.time}
+                  </p>
+
+                  <div className={cardStyles.badgesContainer}>
+                    <PaymentBadge payment={item.payment} />
+                    <StatusBadge itemStatus={item.status} />
+                  </div>
+
+                  {item.status === "Rescheduled" && item.rescheduledTo ? (
+                    <div className={cardStyles.rescheduledText}>
+                      Rescheduled to{" "}
+                      <span className={cardStyles.rescheduledSpan}>
+                        {item.rescheduledTo.date} : {item.rescheduledTo.time}
+                      </span>
+                    </div>
+                  ) : null}
+
+                  {canCancel && (
+                    <button
+                      type="button"
+                      disabled={cancelingId === item.id}
+                      onClick={() => handleCancel(item.id, "doctor")}
+                      className="mt-4 w-full py-1.5 rounded-full text-xs font-semibold border border-rose-200 text-rose-600 hover:bg-rose-50 transition disabled:opacity-50"
+                    >
+                      {cancelingId === item.id ? "Canceling..." : "Cancel"}
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Service Appointments */}
+        <h2 className={appointmentPageStyles.serviceTitle}>
+          Service Appointments
+        </h2>
+
+        {loadingServices ? (
+          <p className={appointmentPageStyles.serviceLoadingText}>
+            Loading service appointments...
+          </p>
+        ) : serviceData.length === 0 ? (
+          <p className={appointmentPageStyles.serviceEmptyStateText}>
+            No service appointments booked yet.
+          </p>
+        ) : (
+          <div className={appointmentPageStyles.serviceGrid}>
+            {serviceData.map((srv) => {
+              const canCancel =
+                srv.status !== "Completed" && srv.status !== "Canceled";
+              return (
+                <div key={srv.id} className={cardStyles.serviceCard}>
+                  <div className={cardStyles.serviceImageContainer}>
+                    <img
+                      src={srv.image || "/placeholder-service.png"}
+                      alt={srv.name}
+                      className={cardStyles.image}
+                      loading="lazy"
+                      onError={(e) => {
+                        e.currentTarget.onerror = null;
+                        e.currentTarget.src = "/placeholder-service.png";
+                      }}
+                    />
+                  </div>
+
+                  <h3 className={cardStyles.serviceName}>{srv.name}</h3>
+
+                  <p className={cardStyles.price}>₹{srv.price}</p>
+
+                  <p className={cardStyles.serviceDateContainer}>
+                    <CalendarDays className={iconSize.medium} /> {srv.date}
+                  </p>
+
+                  <p className={cardStyles.serviceTimeContainer}>
+                    <Clock className={iconSize.medium} /> {srv.time}
+                  </p>
+
+                  <div className={cardStyles.badgesContainer}>
+                    <PaymentBadge payment={srv.payment} />
+                    <StatusBadge itemStatus={srv.status} />
+                  </div>
+
+                  {srv.status === "Rescheduled" && srv.rescheduledTo ? (
+                    <div className={cardStyles.serviceRescheduledText}>
+                      Rescheduled to{" "}
+                      <span className={cardStyles.rescheduledSpan}>
+                        {srv.rescheduledTo.date} : {srv.rescheduledTo.time}
+                      </span>
+                    </div>
+                  ) : null}
+
+                  {canCancel && (
+                    <button
+                      type="button"
+                      disabled={cancelingId === srv.id}
+                      onClick={() => handleCancel(srv.id, "service")}
+                      className="mt-4 w-full py-1.5 rounded-full text-xs font-semibold border border-rose-200 text-rose-600 hover:bg-rose-50 transition disabled:opacity-50"
+                    >
+                      {cancelingId === srv.id ? "Canceling..." : "Cancel"}
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+export default AppointmentPage;

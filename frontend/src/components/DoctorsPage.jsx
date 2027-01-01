@@ -1,3 +1,16 @@
+import { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
+import {
+  ChevronsRight,
+  Medal,
+  MousePointer2Off,
+  Search,
+  X,
+} from "lucide-react";
+import { doctorsPageStyles } from "../assets/dummyStyles";
+import { API_BASE } from "../utils/api";
+
+const DoctorsPage = () => {
   const [allDoctors, setAllDoctors] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -29,7 +42,7 @@
           const id = d._id || d.id;
           const image =
             d.imageUrl || d.image || d.imageSmall || d.imageSrc || "";
-          let available = true;
+          let available;
           if (typeof d.availability === "string") {
             available = d.availability.toLowerCase() === "available";
           } else if (typeof d.available === "boolean") {
@@ -45,7 +58,7 @@
             specialization: d.specialization || "",
             image,
             experience:
-              (d.experience ?? d.experience === 0) ? String(d.experience) : "—",
+              d.experience || d.experience === 0 ? String(d.experience) : "—",
             fee: d.fee ?? d.price ?? 0,
             available,
             raw: d,
@@ -70,7 +83,7 @@
     return () => {
       mounted = false;
     };
-  }, [API_BASE]);
+  }, []);
 
   const filteredDoctors = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -78,7 +91,7 @@
     return allDoctors.filter(
       (doctor) =>
         (doctor.name || "").toLowerCase().includes(q) ||
-        (doctor.specialization || "").toLowerCase().includes(q),
+        (doctor.specialization || "").toLowerCase().includes(q)
     );
   }, [allDoctors, searchTerm]);
 
@@ -101,7 +114,7 @@
       const normalized = (Array.isArray(items) ? items : []).map((d) => {
         const id = d._id || d.id;
         const image = d.imageUrl || d.image || "";
-        let available = true;
+        let available;
         if (typeof d.availability === "string") {
           available = d.availability.toLowerCase() === "available";
         } else if (typeof d.available === "boolean") {
@@ -131,42 +144,185 @@
     }
   };
 
+  return (
+    <div className={doctorsPageStyles.mainContainer}>
+      <div className={doctorsPageStyles.backgroundShape1} />
+      <div className={doctorsPageStyles.backgroundShape2} />
 
-                  {doctor.available ? (
-                    <Link
-                      to={`/doctors/${doctor.id}`}
-                      state={{ doctor: doctor.raw || doctor }}
-                      className={doctorsPageStyles.focusRing}
-                    >
-                      <div className={doctorsPageStyles.imageContainer}>
+      <div className={doctorsPageStyles.wrapper}>
+        <div className={doctorsPageStyles.headerContainer}>
+          <h1 className={doctorsPageStyles.headerTitle}>Find Your Doctor</h1>
+          <p className={doctorsPageStyles.headerSubtitle}>
+            Browse our experienced specialists and book an appointment online.
+          </p>
+        </div>
+
+        {/* Search */}
+        <div className={doctorsPageStyles.searchContainer}>
+          <div className={doctorsPageStyles.searchWrapper}>
+            <Search className={doctorsPageStyles.searchIcon} />
+            <input
+              type="text"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder="Search by doctor name or specialization..."
+              className={doctorsPageStyles.searchInput}
+            />
+            {searchTerm && (
+              <button
+                type="button"
+                onClick={() => setSearchTerm("")}
+                className={doctorsPageStyles.clearButton}
+                aria-label="Clear search"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Error */}
+        {error && (
+          <div className={doctorsPageStyles.errorContainer}>
+            <div className={doctorsPageStyles.errorText}>{error}</div>
+            <button
+              type="button"
+              onClick={retry}
+              className={doctorsPageStyles.retryButton}
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
+        {/* Loading skeleton / Grid */}
+        {loading ? (
+          <div className={doctorsPageStyles.skeletonGrid}>
+            {Array.from({ length: 8 }).map((_, i) => (
+              <div key={i} className={doctorsPageStyles.skeletonCard}>
+                <div className={doctorsPageStyles.skeletonImage} />
+                <div className={doctorsPageStyles.skeletonName} />
+                <div className={doctorsPageStyles.skeletonSpecialization} />
+                <div className={doctorsPageStyles.skeletonButton} />
+              </div>
+            ))}
+          </div>
+        ) : (
+          <>
+            <div className={doctorsPageStyles.doctorsGrid}>
+              {displayedDoctors.length === 0 ? (
+                <div className={doctorsPageStyles.noResults}>
+                  {searchTerm
+                    ? `No doctors matched "${searchTerm}".`
+                    : "No doctors found."}
+                </div>
+              ) : (
+                displayedDoctors.map((doctor) => (
+                  <div
+                    key={doctor.id}
+                    className={`${doctorsPageStyles.doctorCard} group ${
+                      !doctor.available
+                        ? doctorsPageStyles.doctorCardUnavailable
+                        : ""
+                    }`}
+                  >
+                    {doctor.available ? (
+                      <Link
+                        to={`/doctors/${doctor.id}`}
+                        state={{ doctor: doctor.raw || doctor }}
+                        className={doctorsPageStyles.focusRing}
+                      >
+                        <div className={doctorsPageStyles.imageContainer}>
+                          <img
+                            src={doctor.image || "/placeholder-doctor.jpg"}
+                            alt={doctor.name}
+                            loading="lazy"
+                            className={doctorsPageStyles.doctorImage}
+                            onError={(e) => {
+                              e.currentTarget.onerror = null;
+                              e.currentTarget.src = "/placeholder-doctor.jpg";
+                            }}
+                          />
+                        </div>
+                      </Link>
+                    ) : (
+                      <div
+                        className={`${doctorsPageStyles.imageContainer} ${doctorsPageStyles.imageContainerUnavailable}`}
+                      >
                         <img
                           src={doctor.image || "/placeholder-doctor.jpg"}
                           alt={doctor.name}
                           loading="lazy"
-                          className={doctorsPageStyles.doctorImage}
+                          className={`${doctorsPageStyles.doctorImage} ${doctorsPageStyles.doctorImageUnavailable}`}
                           onError={(e) => {
                             e.currentTarget.onerror = null;
                             e.currentTarget.src = "/placeholder-doctor.jpg";
                           }}
                         />
                       </div>
-                    </Link>
-                  ) : (
-                    <div
-                      className={`${doctorsPageStyles.imageContainer} ${doctorsPageStyles.imageContainerUnavailable}`}
-                    >
-                      <img
-                        src={doctor.image || "/placeholder-doctor.jpg"}
-                        alt={doctor.name}
-                        loading="lazy"
-                        className={doctorsPageStyles.doctorImageUnavailable}
-                        onError={(e) => {
-                          e.currentTarget.onerror = null;
-                          e.currentTarget.src = "/placeholder-doctor.jpg";
-                        }}
-                      />
+                    )}
+
+                    <h3 className={doctorsPageStyles.doctorName}>
+                      {doctor.name}
+                    </h3>
+                    <p className={doctorsPageStyles.doctorSpecialization}>
+                      {doctor.specialization || "General Medicine"}
+                    </p>
+
+                    <div className={doctorsPageStyles.experienceBadge}>
+                      <Medal className={doctorsPageStyles.experienceIcon} />
+                      <span>
+                        {doctor.experience} yrs &middot; ₹{doctor.fee}
+                      </span>
                     </div>
-                  )}
+
+                    {doctor.available ? (
+                      <Link
+                        to={`/doctors/${doctor.id}`}
+                        state={{ doctor: doctor.raw || doctor }}
+                        className={doctorsPageStyles.bookButton}
+                      >
+                        <ChevronsRight
+                          className={doctorsPageStyles.bookButtonIcon}
+                        />
+                        Book Appointment
+                      </Link>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled
+                        className={doctorsPageStyles.notAvailableButton}
+                      >
+                        <MousePointer2Off
+                          className={doctorsPageStyles.notAvailableIcon}
+                        />
+                        Not Available
+                      </button>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+
+            {filteredDoctors.length > 8 && (
+              <div className={doctorsPageStyles.showMoreContainer}>
+                <button
+                  type="button"
+                  onClick={() => setShowAll((s) => !s)}
+                  className={doctorsPageStyles.showMoreButton}
+                >
+                  <span>
+                    {showAll
+                      ? "Show Less"
+                      : `Show More (${filteredDoctors.length - 8} more)`}
+                  </span>
+                  <ChevronsRight className={doctorsPageStyles.showMoreIcon} />
+                </button>
+              </div>
+            )}
+          </>
+        )}
+      </div>
 
       {/* Animations */}
       <style>{`
@@ -194,3 +350,8 @@
           * { animation: none !important; transition: none !important; }
         }
       `}</style>
+    </div>
+  );
+};
+
+export default DoctorsPage;

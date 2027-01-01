@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useEffect } from "react";
+import { useMemo, useState, useEffect } from "react";
 import { useParams, Link } from "react-router-dom";
 import {
   ArrowLeft,
@@ -15,14 +15,19 @@ import {
   Users,
   Phone,
 } from "lucide-react";
-import { toast, ToastContainer } from "react-toastify";
-import "react-toastify/dist/ReactToastify.css";
+import toast from "react-hot-toast";
 
 // Clerk client hooks
-import { useAuth, useUser } from "@clerk/clerk-react";
+import { useAuth, useUser } from "@clerk/react";
 import { doctorDetailStyles } from "../assets/dummyStyles";
+import { API_BASE } from "../utils/api";
 
-const API_BASE = "http://localhost:4000";
+function formatLocalDateISO(d) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
 
 function getScheduleDates(schedule) {
   if (!schedule) return [];
@@ -99,13 +104,7 @@ export default function DoctorDetail() {
   const [selectedSlot, setSelectedSlot] = useState("");
   const [isVisible, setIsVisible] = useState(false);
 
-  const [formData, setFormData] = useState({
-    name: "",
-    age: "",
-    mobile: "",
-    gender: "",
-    email: "",
-  });
+  const [formOverrides, setFormOverrides] = useState({});
 
   const [paymentMethod, setPaymentMethod] = useState("Cash");
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -115,37 +114,37 @@ export default function DoctorDetail() {
   const { isSignedIn, user, isLoaded: userLoaded } = useUser();
 
   useEffect(() => {
-    setIsVisible(true);
+    const idRaf = requestAnimationFrame(() => setIsVisible(true));
+    return () => cancelAnimationFrame(idRaf);
   }, []);
 
-  // Prefill the form fields quietly if user is available (no UI markup change)
-  useEffect(() => {
-    if (!userLoaded) return;
-    if (user) {
-      const fullName =
-        user.fullName ||
-        `${user.firstName || ""} ${user.lastName || ""}`.trim() ||
-        "";
-      const rawPhone =
-        user.primaryPhone ||
-        (user.phoneNumbers && user.phoneNumbers.length > 0
-          ? user.phoneNumbers[0]
-          : "") ||
-        "";
-      const phone = normalizePhoneTo10(rawPhone);
-      const email =
-        (user.emailAddresses && user.emailAddresses[0]?.emailAddress) ||
-        user.primaryEmailAddress ||
-        "";
-
-      setFormData((prev) => ({
-        ...prev,
-        name: prev.name || fullName,
-        mobile: prev.mobile || phone,
-        email: prev.email || email,
-      }));
-    }
+  const clerkPrefill = useMemo(() => {
+    if (!userLoaded || !user) return { name: "", mobile: "", email: "" };
+    const fullName =
+      user.fullName ||
+      `${user.firstName || ""} ${user.lastName || ""}`.trim() ||
+      "";
+    const rawPhone =
+      user.primaryPhone ||
+      (user.phoneNumbers && user.phoneNumbers.length > 0
+        ? user.phoneNumbers[0]
+        : "") ||
+      "";
+    const phone = normalizePhoneTo10(rawPhone);
+    const email =
+      (user.emailAddresses && user.emailAddresses[0]?.emailAddress) ||
+      user.primaryEmailAddress ||
+      "";
+    return { name: fullName, mobile: phone, email };
   }, [userLoaded, user]);
+
+  const formData = {
+    name: formOverrides.name ?? clerkPrefill.name,
+    age: formOverrides.age ?? "",
+    mobile: formOverrides.mobile ?? clerkPrefill.mobile,
+    gender: formOverrides.gender ?? "",
+    email: formOverrides.email ?? clerkPrefill.email,
+  };
 
   useEffect(() => {
     let mounted = true;
@@ -180,21 +179,21 @@ export default function DoctorDetail() {
 
   const slots = useMemo(() => {
     if (!selectedDate || !doctor?.schedule) return [];
-    const key = selectedDate.toISOString().split("T")[0];
+    const key = formatLocalDateISO(selectedDate);
     return doctor.schedule && doctor.schedule[key] ? doctor.schedule[key] : [];
   }, [selectedDate, doctor]);
 
   // Mobile input handlers: only digits, max 10
   const handleMobileChange = (value) => {
     const digits = value.replace(/\D/g, "").slice(0, 10);
-    setFormData((prev) => ({ ...prev, mobile: digits }));
+    setFormOverrides((prev) => ({ ...prev, mobile: digits }));
   };
 
   const handleMobilePaste = (e) => {
     e.preventDefault();
     const pasted = (e.clipboardData || window.clipboardData).getData("text");
     const digits = pasted.replace(/\D/g, "").slice(0, 10);
-    setFormData((prev) => ({ ...prev, mobile: digits }));
+    setFormOverrides((prev) => ({ ...prev, mobile: digits }));
   };
 
   const handleBooking = async () => {
@@ -207,50 +206,35 @@ export default function DoctorDetail() {
       !formData.mobile ||
       !formData.gender
     ) {
-      toast.error("Please fill all patient details!", {
-        position: "top-center",
-        autoClose: 2000,
-      });
+      toast.error("Please fill all patient details!");
       return;
     }
 
     // Mobile must be exactly 10 digits
     const mobileDigits = (formData.mobile || "").replace(/\D/g, "");
     if (mobileDigits.length !== 10) {
-      toast.error("Mobile number must be exactly 10 digits.", {
-        position: "top-center",
-        autoClose: 2500,
-      });
+      toast.error("Mobile number must be exactly 10 digits.");
       return;
     }
 
     if (!selectedDate || !selectedSlot) {
-      toast.error("Please select a date and time slot", {
-        position: "top-center",
-        autoClose: 2000,
-      });
+      toast.error("Please select a date and time slot");
       return;
     }
 
     if (!authLoaded || !userLoaded) {
-      toast.error("Authentication not ready. Please try again in a moment.", {
-        position: "top-center",
-        autoClose: 2000,
-      });
+      toast.error("Authentication not ready. Please try again in a moment.");
       return;
     }
 
     if (!isSignedIn) {
-      toast.error("You must sign in to create an appointment.", {
-        position: "top-center",
-        autoClose: 2200,
-      });
+      toast.error("You must sign in to create an appointment.");
       return;
     }
 
     setIsSubmitting(true);
 
-    const dateISO = selectedDate.toISOString().split("T")[0]; // YYYY-MM-DD
+    const dateISO = formatLocalDateISO(selectedDate); // YYYY-MM-DD
 
     // prefer fields from doctor object (this is only sent as a hint; backend will use DB)
     const doctorNameValue = doctor?.name || "";
@@ -303,7 +287,7 @@ export default function DoctorDetail() {
       if (!res.ok) {
         const message =
           body?.message || body?.error || `Booking failed (${res.status})`;
-        toast.error(message, { position: "top-center" });
+        toast.error(message);
         setIsSubmitting(false);
         return;
       }
@@ -316,10 +300,7 @@ export default function DoctorDetail() {
       }
 
       // Booking created (Cash or free)
-      toast.success("Booking successful", {
-        position: "top-center",
-        autoClose: 1500,
-      });
+      toast.success("Booking successful");
 
       // navigate to appointments list (you can change this path)
       setTimeout(() => {
@@ -328,8 +309,7 @@ export default function DoctorDetail() {
     } catch (err) {
       console.error("Booking error:", err);
       toast.error(
-        err?.message || "Network error - booking failed (auth or server issue)",
-        { position: "top-center" },
+        err?.message || "Network error - booking failed (auth or server issue)"
       );
     } finally {
       setIsSubmitting(false);
@@ -373,7 +353,6 @@ export default function DoctorDetail() {
 
   return (
     <div className={doctorDetailStyles.pageContainer}>
-      <ToastContainer />
       {/* Header */}
       <div className={doctorDetailStyles.headerContainer}>
         <div className={doctorDetailStyles.headerContent}>
@@ -595,7 +574,7 @@ export default function DoctorDetail() {
                       className={doctorDetailStyles.formInput}
                       value={formData.name}
                       onChange={(e) =>
-                        setFormData({ ...formData, name: e.target.value })
+                        setFormOverrides((prev) => ({ ...prev, name: e.target.value }))
                       }
                     />
 
@@ -605,7 +584,7 @@ export default function DoctorDetail() {
                       className={doctorDetailStyles.formInput}
                       value={formData.age}
                       onChange={(e) =>
-                        setFormData({ ...formData, age: e.target.value })
+                        setFormOverrides((prev) => ({ ...prev, age: e.target.value }))
                       }
                     />
 
@@ -625,7 +604,7 @@ export default function DoctorDetail() {
                       className={doctorDetailStyles.formSelect}
                       value={formData.gender}
                       onChange={(e) =>
-                        setFormData({ ...formData, gender: e.target.value })
+                        setFormOverrides((prev) => ({ ...prev, gender: e.target.value }))
                       }
                     >
                       <option value="">Gender</option>
@@ -640,7 +619,7 @@ export default function DoctorDetail() {
                       className={doctorDetailStyles.emailInput}
                       value={formData.email}
                       onChange={(e) =>
-                        setFormData({ ...formData, email: e.target.value })
+                        setFormOverrides((prev) => ({ ...prev, email: e.target.value }))
                       }
                     />
                   </div>
