@@ -1,5 +1,7 @@
+import mongoose from "mongoose";
 import Doctor from "../models/Doctor.js";
-import { uploadToCloudinary } from "../utils/cloudinary.js";
+import Appointment from "../models/Appointment.js";
+import { deleteFromCloudinary, uploadToCloudinary } from "../utils/cloudinary.js";
 import jwt from "jsonwebtoken";
 
 // Helper function
@@ -218,3 +220,306 @@ export const getDoctors = async (req, res, next) => {
     return next(err);
   }
 };
+
+// Doctor login
+export async function loginDoctor(req, res, next) {
+  try {
+    const { email, password } = req.body || {};
+    if (!email || !password) {
+      return res.status(400).json({
+        success: false,
+        message: "Email and password are required.",
+      });
+    }
+
+    const emailLC = String(email).trim().toLowerCase();
+    const doctor = await Doctor.findOne({ email: emailLC }).select("+password");
+    if (!doctor) {
+      return res.status(401).json({
+        success: false,
+        message: "Invalid email or password.",
+      });
+    }
+
+    const isMatch = await doctor.comparePassword(String(password));
+    if (!isMatch) {
+      return res.status(401).json({
+        success: false,
+        message: "Invalid email or password.",
+      });
+    }
+
+    const secret = process.env.JWT_SECRET;
+    if (!secret) {
+      return res.status(500).json({
+        success: false,
+        message: "Server Misconfigured",
+      });
+    }
+
+    const token = jwt.sign(
+      { id: doctor._id.toString(), email: doctor.email, role: "doctor" },
+      secret,
+      { expiresIn: "7d" }
+    );
+
+    const out = normalizeDocForClient(doctor.toObject());
+    delete out.password;
+
+    return res.json({
+      success: true,
+      token,
+      data: out,
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+// Get single Doctor by ID
+export async function getDoctorById(req, res, next) {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid doctor ID.",
+      });
+    }
+
+    const doc = await Doctor.findById(id).select("-password").lean();
+    if (!doc) {
+      return res.status(404).json({
+        success: false,
+        message: "Doctor not found.",
+      });
+    }
+
+    const out = normalizeDocForClient(doc);
+    delete out.password;
+
+    return res.json({
+      success: true,
+      data: out,
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+// Update Doctor profile and/or schedule (protected)
+export async function updateDoctor(req, res, next) {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid doctor ID.",
+      });
+    }
+
+    if (req.doctorId !== id) {
+      return res.status(403).json({
+        success: false,
+        message: "You can only update your own doctor profile.",
+      });
+    }
+
+    const doctor = await Doctor.findById(id);
+    if (!doctor) {
+      return res.status(404).json({
+        success: false,
+        message: "Doctor not found.",
+      });
+    }
+
+    const body = req.body || {};
+
+    if (body.email !== undefined) {
+      const nextEmail = String(body.email).trim().toLowerCase();
+      if (nextEmail && nextEmail !== doctor.email) {
+        const existing = await Doctor.findOne({ email: nextEmail, _id: { $ne: doctor._id } });
+        if (existing) {
+          return res.status(409).json({
+            success: false,
+            message: "Email already in use.",
+          });
+        }
+        doctor.email = nextEmail;
+      }
+    }
+
+    const stringFields = [
+      "name",
+      "specialization",
+      "experience",
+      "qualifications",
+      "location",
+      "about",
+      "availability",
+      "success",
+      "patients",
+    ];
+    stringFields.forEach((field) => {
+      if (body[field] !== undefined) {
+        doctor[field] = String(body[field]);
+      }
+    });
+
+    if (body.fee !== undefined) {
+      const feeNum = Number(body.fee);
+      if (!Number.isNaN(feeNum) && feeNum >= 0) doctor.fee = feeNum;
+    }
+
+    if (body.rating !== undefined) {
+      const ratingNum = Number(body.rating);
+      if (!Number.isNaN(ratingNum) && ratingNum >= 0 && ratingNum <= 5) {
+        doctor.rating = ratingNum;
+      }
+    }
+
+    if (body.schedule !== undefined) {
+      doctor.schedule = parseScheduleInput(body.schedule);
+    }
+
+    if (req.file?.path) {
+      const oldPublicId = doctor.imagePublicId;
+      const uploaded = await uploadToCloudinary(req.file.path, "doctor");
+      doctor.imageUrl = uploaded?.secure_url || uploaded?.url || doctor.imageUrl;
+      doctor.imagePublicId = uploaded?.public_id || uploaded?.publicId || doctor.imagePublicId;
+      if (oldPublicId && oldPublicId !== doctor.imagePublicId) {
+        await deleteFromCloudinary(oldPublicId).catch((delErr) =>
+          console.warn("Previous Cloudinary image delete failed:", delErr?.message)
+        );
+      }
+    } else if (body.imageUrl !== undefined && !String(body.imageUrl).startsWith("blob:")) {
+      doctor.imageUrl = body.imageUrl || null;
+    }
+
+    await doctor.save();
+    const out = normalizeDocForClient(doctor.toObject());
+    delete out.password;
+
+    return res.json({
+      success: true,
+      data: out,
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+// Update only Doctor schedule (protected)
+export async function updateDoctorSchedule(req, res, next) {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid doctor ID.",
+      });
+    }
+
+    if (req.doctorId !== id) {
+      return res.status(403).json({
+        success: false,
+        message: "You can only update your own schedule.",
+      });
+    }
+
+    const doctor = await Doctor.findById(id);
+    if (!doctor) {
+      return res.status(404).json({
+        success: false,
+        message: "Doctor not found.",
+      });
+    }
+
+    doctor.schedule = parseScheduleInput(req.body?.schedule);
+    await doctor.save();
+
+    const out = normalizeDocForClient(doctor.toObject());
+    delete out.password;
+
+    return res.json({
+      success: true,
+      data: out,
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+// Dashboard stats + latest appointments for a Doctor
+export async function getDoctorDashboardStats(req, res, next) {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid doctor ID.",
+      });
+    }
+
+    const doctor = await Doctor.findById(id).select("-password").lean();
+    if (!doctor) {
+      return res.status(404).json({
+        success: false,
+        message: "Doctor not found.",
+      });
+    }
+
+    const doctorObjectId = new mongoose.Types.ObjectId(id);
+    const [agg] = await Appointment.aggregate([
+      { $match: { doctorId: doctorObjectId } },
+      {
+        $group: {
+          _id: null,
+          totalAppointments: { $sum: 1 },
+          completedAppointments: {
+            $sum: { $cond: [{ $eq: ["$status", "Completed"] }, 1, 0] },
+          },
+          confirmedAppointments: {
+            $sum: { $cond: [{ $eq: ["$status", "Confirmed"] }, 1, 0] },
+          },
+          pendingAppointments: {
+            $sum: { $cond: [{ $eq: ["$status", "Pending"] }, 1, 0] },
+          },
+          cancelledAppointments: {
+            $sum: { $cond: [{ $eq: ["$status", "Canceled"] }, 1, 0] },
+          },
+          rescheduledAppointments: {
+            $sum: { $cond: [{ $eq: ["$status", "Rescheduled"] }, 1, 0] },
+          },
+          totalEarnings: {
+            $sum: {
+              $cond: [{ $eq: ["$status", "Completed"] }, { $ifNull: ["$fees", 0] }, 0],
+            },
+          },
+        },
+      },
+    ]);
+
+    const latestAppointments = await Appointment.find({ doctorId: doctorObjectId })
+      .populate("doctorId", "name imageUrl specialization")
+      .sort({ createdAt: -1 })
+      .limit(12)
+      .lean();
+
+    return res.json({
+      success: true,
+      stats: {
+        totalAppointments: agg?.totalAppointments || 0,
+        completedAppointments: agg?.completedAppointments || 0,
+        confirmedAppointments: agg?.confirmedAppointments || 0,
+        pendingAppointments: agg?.pendingAppointments || 0,
+        cancelledAppointments: agg?.cancelledAppointments || 0,
+        rescheduledAppointments: agg?.rescheduledAppointments || 0,
+        totalEarnings: agg?.totalEarnings || 0,
+      },
+      latestAppointments,
+    });
+  } catch (err) {
+    return next(err);
+  }
+}

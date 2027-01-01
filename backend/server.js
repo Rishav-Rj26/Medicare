@@ -5,6 +5,9 @@ import "dotenv/config";
 import { clerkMiddleware } from "@clerk/express";
 import { connectDB } from "./config/db.js";
 import doctorRouter from "./routes/doctorRoutes.js";
+import serviceRouter from "./routes/serviceRoutes.js";
+import appointmentRouter from "./routes/appointmentRoutes.js";
+import serviceAppointmentRouter from "./routes/serviceAppointmentRoutes.js";
 import { notFound, errorHandler } from "./middlewares/errorHandler.js";
 
 const app = express();
@@ -22,6 +25,9 @@ app.get("/", (_req, res) => {
 });
 
 app.use("/api/doctors", doctorRouter);
+app.use("/api/services", serviceRouter);
+app.use("/api/appointments", appointmentRouter);
+app.use("/api/service-appointments", serviceAppointmentRouter);
 
 // Central 404 & error handlers
 app.use(notFound);
