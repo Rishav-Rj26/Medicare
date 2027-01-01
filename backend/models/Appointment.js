@@ -59,7 +59,16 @@ const appointmentSchema = new mongoose.Schema(
   }
 );
 
-appointmentSchema.index({ doctorId: 1, date: 1, time: 1 });
+appointmentSchema.index(
+  { doctorId: 1, date: 1, time: 1 },
+  {
+    unique: true,
+    name: "unique_active_doctor_slot",
+    partialFilterExpression: {
+      status: { $in: ["Pending", "Confirmed", "Completed", "Rescheduled"] },
+    },
+  }
+);
 
 const Appointment =
   mongoose.models.Appointment || mongoose.model("Appointment", appointmentSchema);

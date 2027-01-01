@@ -64,3 +64,24 @@ export async function retrieveCheckoutSession(sessionId) {
   const stripe = getStripeClient();
   return stripe.checkout.sessions.retrieve(sessionId);
 }
+
+/**
+ * Verifies Stripe webhook signature against the raw request body.
+ */
+export function constructWebhookEvent(rawBody, signature) {
+  const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
+  if (!webhookSecret) {
+    const err = new Error("Stripe webhook secret is not configured (missing STRIPE_WEBHOOK_SECRET).");
+    err.statusCode = 500;
+    throw err;
+  }
+
+  const stripe = getStripeClient();
+  try {
+    return stripe.webhooks.constructEvent(rawBody, signature, webhookSecret);
+  } catch (err) {
+    const verifyErr = new Error(`Webhook signature verification failed: ${err.message}`);
+    verifyErr.statusCode = 400;
+    throw verifyErr;
+  }
+}

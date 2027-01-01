@@ -11,7 +11,7 @@ const serviceAppointmentRouter = express.Router();
 
 serviceAppointmentRouter.post("/", clerkAuth, createServiceAppointment);
 serviceAppointmentRouter.get("/me", clerkAuth, getMyServiceAppointments);
-serviceAppointmentRouter.get("/confirm", confirmServiceAppointmentPayment);
+serviceAppointmentRouter.get("/confirm", clerkAuth, confirmServiceAppointmentPayment);
 serviceAppointmentRouter.patch("/:id/cancel", clerkAuth, cancelServiceAppointment);
 
 export default serviceAppointmentRouter;

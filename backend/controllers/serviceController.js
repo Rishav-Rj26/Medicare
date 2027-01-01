@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import Service from "../models/Service.js";
 import { deleteFromCloudinary, uploadToCloudinary } from "../utils/cloudinary.js";
+import escapeRegex from "../utils/escapeRegex.js";
 
 function parseStringArray(val) {
   if (!val) return [];
@@ -61,7 +62,7 @@ export async function getServices(req, res, next) {
     const { q = "" } = req.query;
     const match = {};
     if (q && typeof q === "string" && q.trim()) {
-      const re = new RegExp(q.trim(), "i");
+      const re = new RegExp(escapeRegex(q.trim()), "i");
       match.$or = [{ name: re }, { shortDescription: re }, { about: re }];
     }
 

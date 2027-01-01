@@ -2,10 +2,10 @@ import mongoose from "mongoose";
 import Doctor from "../models/Doctor.js";
 import Appointment from "../models/Appointment.js";
 import { deleteFromCloudinary, uploadToCloudinary } from "../utils/cloudinary.js";
+import escapeRegex from "../utils/escapeRegex.js";
 import jwt from "jsonwebtoken";
 
-// Helper function
-// this function will convert time to number of minutes since midnight;
+// Convert 12-hour time string (e.g. "02:30 PM") to minutes since midnight
 const parseTimeToMinutes = (t = "") => {
   const [time = "0:00", ampm = ""] = (t || "").split(" ");
   const [hh = 0, mm = 0] = time.split(":").map(Number);
@@ -59,35 +59,50 @@ function normalizeDocForClient(raw = {}) {
   return doc;
 }
 
-// to create a Doctor
+function ensureValidDoctorOwnership(req, res, id) {
+  if (!mongoose.Types.ObjectId.isValid(id)) {
+    res.status(400).json({ success: false, message: "Invalid doctor ID." });
+    return false;
+  }
+  if (req.doctorId !== id) {
+    res.status(403).json({
+      success: false,
+      message: "Forbidden. You can only access or modify your own doctor record.",
+    });
+    return false;
+  }
+  return true;
+}
+
+// Create a Doctor (Admin only)
 export async function createDoctor(req, res, next) {
-    try {
-        const body = req.body || {};
-        if (!body.email || !body.password || !body.name) {
-            return res.status(400).json({
-                success: false,
-                message: "Name, email and password are required."
-            });
-        }
+  try {
+    const body = req.body || {};
+    if (!body.email || !body.password || !body.name) {
+      return res.status(400).json({
+        success: false,
+        message: "Name, email and password are required.",
+      });
+    }
 
-        const emailLC = String(body.email || "").trim().toLowerCase();
-        if (await Doctor.findOne({ email: emailLC })) {
-            return res.status(409).json({
-                success: false,
-                message: "Email already in use."
-            })
-        }
+    const emailLC = String(body.email || "").trim().toLowerCase();
+    if (await Doctor.findOne({ email: emailLC })) {
+      return res.status(409).json({
+        success: false,
+        message: "Email already in use.",
+      });
+    }
 
-        let imageUrl = body.imageUrl || null;
-        let imagePublicId = body.imagePublicId || null;
-        if(req.file?.path) {
-            const uploaded = await uploadToCloudinary(req.file.path, "doctor");
-            imageUrl = uploaded?.secure_url || uploaded?.url || imageUrl;
-            imagePublicId = uploaded?.public_id || uploaded?.publicId || imagePublicId;
-        }
+    let imageUrl = body.imageUrl || null;
+    let imagePublicId = body.imagePublicId || null;
+    if (req.file?.path) {
+      const uploaded = await uploadToCloudinary(req.file.path, "doctor");
+      imageUrl = uploaded?.secure_url || uploaded?.url || imageUrl;
+      imagePublicId = uploaded?.public_id || uploaded?.publicId || imagePublicId;
+    }
 
-        const schedule = parseScheduleInput(body.schedule);
-        const doc = new Doctor({
+    const schedule = parseScheduleInput(body.schedule);
+    const doc = new Doctor({
       email: emailLC,
       password: body.password,
       name: body.name,
@@ -108,18 +123,19 @@ export async function createDoctor(req, res, next) {
 
     await doc.save();
     const secret = process.env.JWT_SECRET;
-    if(!secret) {
-      console.warn("JWT Secret is not define");
+    if (!secret) {
+      console.warn("JWT Secret is not defined");
       return res.status(500).json({
         success: false,
-        message: "Server Misconfigured"
+        message: "Server Misconfigured",
       });
     }
 
-    const token = jwt.sign({
-      id: doc._id.toString(), email: doc.email,
-      role: "doctor"
-    }, secret, {expiresIn: "7d"});
+    const token = jwt.sign(
+      { id: doc._id.toString(), email: doc.email, role: "doctor" },
+      secret,
+      { expiresIn: "7d" }
+    );
 
     const out = normalizeDocForClient(doc.toObject());
     delete out.password;
@@ -127,15 +143,14 @@ export async function createDoctor(req, res, next) {
     return res.status(201).json({
       success: true,
       data: out,
-      token
+      token,
     });
-
-    } catch (err) {
-      return next(err);
-    }
+  } catch (err) {
+    return next(err);
+  }
 }
 
-// to get Doctors
+// Get public list of Doctors (must not expose email, password, or earnings)
 export const getDoctors = async (req, res, next) => {
   try {
     const { q = "", limit: limitRaw = 200, page: pageRaw = 1 } = req.query;
@@ -145,8 +160,8 @@ export const getDoctors = async (req, res, next) => {
 
     const match = {};
     if (q && typeof q === "string" && q.trim()) {
-      const re = new RegExp(q.trim(), "i");
-      match.$or = [{ name: re }, { specialization: re }, { speciality: re }, { email: re }];
+      const re = new RegExp(escapeRegex(q.trim()), "i");
+      match.$or = [{ name: re }, { specialization: re }, { speciality: re }];
     }
 
     const docs = await Doctor.aggregate([
@@ -164,31 +179,28 @@ export const getDoctors = async (req, res, next) => {
           appointmentsTotal: { $size: "$appointments" },
           appointmentsCompleted: {
             $size: {
-              $filter: { input: "$appointments", as: "a", cond: { $in: ["$$a.status", ["Confirmed", "Completed"]] } }
-            }
+              $filter: {
+                input: "$appointments",
+                as: "a",
+                cond: { $in: ["$$a.status", ["Confirmed", "Completed"]] },
+              },
+            },
           },
           appointmentsCanceled: {
             $size: {
-              $filter: { input: "$appointments", as: "a", cond: { $eq: ["$$a.status", "Canceled"] } }
-            }
+              $filter: {
+                input: "$appointments",
+                as: "a",
+                cond: { $eq: ["$$a.status", "Canceled"] },
+              },
+            },
           },
-          earnings: {
-            $sum: {
-              $map: {
-                input: {
-                  $filter: { input: "$appointments", as: "a", cond: { $in: ["$$a.status", ["Confirmed", "Completed"]] } }
-                },
-                as: "p",
-                in: { $ifNull: ["$$p.fees", 0] }
-              }
-            }
-          }
-        }
+        },
       },
-      { $project: { appointments: 0, password: 0 } },
+      { $project: { appointments: 0, password: 0, email: 0 } },
       { $sort: { name: 1 } },
       { $skip: skip },
-      { $limit: limit }
+      { $limit: limit },
     ]);
 
     const normalized = docs.map((d) => ({
@@ -201,9 +213,8 @@ export const getDoctors = async (req, res, next) => {
       appointmentsTotal: d.appointmentsTotal || 0,
       appointmentsCompleted: d.appointmentsCompleted || 0,
       appointmentsCanceled: d.appointmentsCanceled || 0,
-      earnings: d.earnings || 0,
       availability: d.availability ?? "Available",
-      schedule: (d.schedule && typeof d.schedule === "object") ? d.schedule : {},
+      schedule: d.schedule && typeof d.schedule === "object" ? d.schedule : {},
       patients: d.patients ?? "",
       rating: d.rating ?? 0,
       about: d.about ?? "",
@@ -215,7 +226,12 @@ export const getDoctors = async (req, res, next) => {
     }));
 
     const total = await Doctor.countDocuments(match);
-    return res.json({ success: true, data: normalized, doctors: normalized, meta: { page, limit, total } });
+    return res.json({
+      success: true,
+      data: normalized,
+      doctors: normalized,
+      meta: { page, limit, total },
+    });
   } catch (err) {
     return next(err);
   }
@@ -276,7 +292,7 @@ export async function loginDoctor(req, res, next) {
   }
 }
 
-// Get single Doctor by ID
+// Get public Doctor detail by ID (must not expose email, password, or earnings)
 export async function getDoctorById(req, res, next) {
   try {
     const { id } = req.params;
@@ -287,7 +303,7 @@ export async function getDoctorById(req, res, next) {
       });
     }
 
-    const doc = await Doctor.findById(id).select("-password").lean();
+    const doc = await Doctor.findById(id).select("-password -email").lean();
     if (!doc) {
       return res.status(404).json({
         success: false,
@@ -297,6 +313,8 @@ export async function getDoctorById(req, res, next) {
 
     const out = normalizeDocForClient(doc);
     delete out.password;
+    delete out.email;
+    delete out.earnings;
 
     return res.json({
       success: true,
@@ -307,23 +325,11 @@ export async function getDoctorById(req, res, next) {
   }
 }
 
-// Update Doctor profile and/or schedule (protected)
+// Update Doctor profile and/or schedule (protected, own record only)
 export async function updateDoctor(req, res, next) {
   try {
     const { id } = req.params;
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid doctor ID.",
-      });
-    }
-
-    if (req.doctorId !== id) {
-      return res.status(403).json({
-        success: false,
-        message: "You can only update your own doctor profile.",
-      });
-    }
+    if (!ensureValidDoctorOwnership(req, res, id)) return;
 
     const doctor = await Doctor.findById(id);
     if (!doctor) {
@@ -409,23 +415,11 @@ export async function updateDoctor(req, res, next) {
   }
 }
 
-// Update only Doctor schedule (protected)
+// Update only Doctor schedule (protected, own record only)
 export async function updateDoctorSchedule(req, res, next) {
   try {
     const { id } = req.params;
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid doctor ID.",
-      });
-    }
-
-    if (req.doctorId !== id) {
-      return res.status(403).json({
-        success: false,
-        message: "You can only update your own schedule.",
-      });
-    }
+    if (!ensureValidDoctorOwnership(req, res, id)) return;
 
     const doctor = await Doctor.findById(id);
     if (!doctor) {
@@ -450,16 +444,11 @@ export async function updateDoctorSchedule(req, res, next) {
   }
 }
 
-// Dashboard stats + latest appointments for a Doctor
+// Dashboard stats + latest appointments for a Doctor (protected, own record only)
 export async function getDoctorDashboardStats(req, res, next) {
   try {
     const { id } = req.params;
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid doctor ID.",
-      });
-    }
+    if (!ensureValidDoctorOwnership(req, res, id)) return;
 
     const doctor = await Doctor.findById(id).select("-password").lean();
     if (!doctor) {
@@ -518,6 +507,40 @@ export async function getDoctorDashboardStats(req, res, next) {
         totalEarnings: agg?.totalEarnings || 0,
       },
       latestAppointments,
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+// Delete a Doctor (Admin only)
+export async function deleteDoctor(req, res, next) {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid doctor ID.",
+      });
+    }
+
+    const doctor = await Doctor.findByIdAndDelete(id);
+    if (!doctor) {
+      return res.status(404).json({
+        success: false,
+        message: "Doctor not found.",
+      });
+    }
+
+    if (doctor.imagePublicId) {
+      await deleteFromCloudinary(doctor.imagePublicId).catch((delErr) =>
+        console.warn("Cloudinary doctor image delete failed:", delErr?.message)
+      );
+    }
+
+    return res.json({
+      success: true,
+      message: "Doctor deleted successfully.",
     });
   } catch (err) {
     return next(err);
