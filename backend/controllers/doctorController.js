@@ -1,6 +1,6 @@
-import Doctor from "../models/Doctor";
+import Doctor from "../models/Doctor.js";
 import { uploadToCloudinary } from "../utils/cloudinary.js";
-import jwt from 'jsonwebtoken';
+import jwt from "jsonwebtoken";
 
 // Helper function
 // this function will convert time to number of minutes since midnight;
@@ -58,17 +58,17 @@ function normalizeDocForClient(raw = {}) {
 }
 
 // to create a Doctor
-export async function createDoctor(req,res) {
+export async function createDoctor(req, res, next) {
     try {
         const body = req.body || {};
         if (!body.email || !body.password || !body.name) {
             return res.status(400).json({
                 success: false,
                 message: "Name, email and password are required."
-            })
+            });
         }
 
-        const emailLC = (body.email || "").toLowerCase();
+        const emailLC = String(body.email || "").trim().toLowerCase();
         if (await Doctor.findOne({ email: emailLC })) {
             return res.status(409).json({
                 success: false,
@@ -128,19 +128,13 @@ export async function createDoctor(req,res) {
       token
     });
 
-    }
-
-    catch (error) {
-      console.error("CreateDoctor error:", err);
-      return res.status(500).json({
-        success: false,
-        message: "Server Error"
-      })
+    } catch (err) {
+      return next(err);
     }
 }
 
 // to get Doctors
-export const getDoctors = async (req, res) => {
+export const getDoctors = async (req, res, next) => {
   try {
     const { q = "", limit: limitRaw = 200, page: pageRaw = 1 } = req.query;
     const limit = Math.min(500, Math.max(1, parseInt(limitRaw, 10) || 200));
@@ -189,7 +183,7 @@ export const getDoctors = async (req, res) => {
           }
         }
       },
-      { $project: { appointments: 0 } },
+      { $project: { appointments: 0, password: 0 } },
       { $sort: { name: 1 } },
       { $skip: skip },
       { $limit: limit }
@@ -221,7 +215,6 @@ export const getDoctors = async (req, res) => {
     const total = await Doctor.countDocuments(match);
     return res.json({ success: true, data: normalized, doctors: normalized, meta: { page, limit, total } });
   } catch (err) {
-    console.error("getDoctors:", err);
-    return res.status(500).json({ success: false, message: "Server error" });
+    return next(err);
   }
 };

@@ -1,46 +1,68 @@
 import mongoose from "mongoose";
+import bcrypt from "bcryptjs";
 
-const doctorSchema = new mongoose.Schema({
+const doctorSchema = new mongoose.Schema(
+  {
     email: {
-        type: String,
-        required: true,
-        unique: true,
-        loweercase: true,
-        index: true
+      type: String,
+      required: true,
+      unique: true,
+      lowercase: true,
+      trim: true,
+      index: true,
     },
 
     password: {
-        type: String,
-        required: true,
-        select: false,
+      type: String,
+      required: true,
+      select: false,
     },
-    name: {type: String, required: true, trim: true},
+    name: { type: String, required: true, trim: true },
     specialization: { type: String, default: "" },
 
-imageUrl: { type: String, default: null },
-imagePublicId: { type: String, default: null },
+    imageUrl: { type: String, default: null },
+    imagePublicId: { type: String, default: null },
 
-experience: { type: String, default: "" },
-qualifications: { type: String, default: "" },
-location: { type: String, default: "" },
-about: { type: String, default: "" },
+    experience: { type: String, default: "" },
+    qualifications: { type: String, default: "" },
+    location: { type: String, default: "" },
+    about: { type: String, default: "" },
 
-fee: { type: Number, default: 0 },
-availability: {
-  type: String,
+    fee: { type: Number, default: 0 },
+    availability: {
+      type: String,
       enum: ["Available", "Unavailable"],
       default: "Available",
     },
 
-schedule: { type: Map, of: [String], default: { } },
-success: { type: String, default: "" },
-patients: { type: String, default: "" },
-rating: { type: Number, default: 0 },
-},{
-    timestamps: true
+    schedule: { type: Map, of: [String], default: {} },
+    success: { type: String, default: "" },
+    patients: { type: String, default: "" },
+    rating: { type: Number, default: 0 },
+  },
+  {
+    timestamps: true,
+  }
+);
+
+doctorSchema.pre("save", async function () {
+  if (!this.isModified("password") || !this.password) return;
+  const salt = await bcrypt.genSalt(10);
+  this.password = await bcrypt.hash(this.password, salt);
 });
 
-doctorSchema.index({name: "text", specialization: "text"});
+doctorSchema.methods.comparePassword = async function (candidatePassword) {
+  return bcrypt.compare(candidatePassword, this.password);
+};
+
+doctorSchema.set("toJSON", {
+  transform: (_doc, ret) => {
+    delete ret.password;
+    return ret;
+  },
+});
+
+doctorSchema.index({ name: "text", specialization: "text" });
 const Doctor = mongoose.models.Doctor || mongoose.model("Doctor", doctorSchema);
 
 export default Doctor;

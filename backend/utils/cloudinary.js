@@ -15,15 +15,19 @@ export async function uploadToCloudinary(filePath, folder = "Doctor"){
             folder,
             resource_type: "image"
         });
-
-        // remove the local file after upload
-        fs.unlinkSync(filePath);
         return result;
-    }
-
-    catch (error) {
+    } catch (err) {
         console.error("Cloudinary upload error:", err);
         throw err;
+    } finally {
+        // always remove the local temp file after upload attempt
+        if (filePath && fs.existsSync(filePath)) {
+            try {
+                fs.unlinkSync(filePath);
+            } catch (unlinkErr) {
+                console.error("Temp file cleanup error:", unlinkErr);
+            }
+        }
     }
 }
 
