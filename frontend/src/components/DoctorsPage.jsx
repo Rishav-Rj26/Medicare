@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   ChevronsRight,
@@ -17,73 +17,60 @@ const DoctorsPage = () => {
   const [searchTerm, setSearchTerm] = useState("");
   const [showAll, setShowAll] = useState(false);
 
-  useEffect(() => {
-    let mounted = true;
-    async function load() {
-      setLoading(true);
-      setError("");
-      try {
-        const res = await fetch(`${API_BASE}/api/doctors`);
-        const json = await res.json().catch(() => null);
-
-        if (!res.ok) {
-          const msg =
-            (json && json.message) || `Failed to load doctors (${res.status})`;
-          if (mounted) {
-            setError(msg);
-            setAllDoctors([]);
-            setLoading(false);
-          }
-          return;
-        }
-
-        const items = (json && (json.data || json)) || [];
-        const normalized = (Array.isArray(items) ? items : []).map((d) => {
-          const id = d._id || d.id;
-          const image =
-            d.imageUrl || d.image || d.imageSmall || d.imageSrc || "";
-          let available;
-          if (typeof d.availability === "string") {
-            available = d.availability.toLowerCase() === "available";
-          } else if (typeof d.available === "boolean") {
-            available = d.available;
-          } else if (typeof d.availability === "boolean") {
-            available = d.availability;
-          } else {
-            available = d.availability === "Available" || d.available === true;
-          }
-          return {
-            id,
-            name: d.name || "Unknown",
-            specialization: d.specialization || "",
-            image,
-            experience:
-              d.experience || d.experience === 0 ? String(d.experience) : "—",
-            fee: d.fee ?? d.price ?? 0,
-            available,
-            raw: d,
-          };
-        });
-
-        if (mounted) {
-          setAllDoctors(normalized);
-          setError("");
-        }
-      } catch (err) {
-        console.error("load doctors error:", err);
-        if (mounted) {
-          setError("Network error while loading doctors.");
-          setAllDoctors([]);
-        }
-      } finally {
-        if (mounted) setLoading(false);
+  const fetchDoctors = useCallback(async (signal) => {
+    try {
+      const res = await fetch(`${API_BASE}/api/doctors`, { signal });
+      const json = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(
+          (json && json.message) || `Failed to load doctors (${res.status})`
+        );
       }
+
+      const items = (json && (json.data || json)) || [];
+      const normalized = (Array.isArray(items) ? items : []).map((doctor) => {
+        const available =
+          typeof doctor.availability === "string"
+            ? doctor.availability.toLowerCase() === "available"
+            : typeof doctor.available === "boolean"
+              ? doctor.available
+              : doctor.availability === true;
+        return {
+          id: doctor._id || doctor.id,
+          name: doctor.name || "Unknown",
+          specialization: doctor.specialization || "",
+          image:
+            doctor.imageUrl ||
+            doctor.image ||
+            doctor.imageSmall ||
+            doctor.imageSrc ||
+            "",
+          experience:
+            doctor.experience === 0 || doctor.experience
+              ? String(doctor.experience)
+              : "—",
+          fee: doctor.fee ?? doctor.price ?? 0,
+          available,
+          raw: doctor,
+        };
+      });
+      setAllDoctors(normalized);
+      setError("");
+    } catch (err) {
+      if (err.name === "AbortError") return;
+      console.error("load doctors error:", err);
+      setError(err.message || "Network error while loading doctors.");
+      setAllDoctors([]);
+    } finally {
+      if (!signal?.aborted) setLoading(false);
     }
-    load();
-    return () => {
-      mounted = false;
-    };
   }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void Promise.resolve().then(() => fetchDoctors(controller.signal));
+    return () => controller.abort();
+  }, [fetchDoctors]);
 
   const filteredDoctors = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -99,49 +86,10 @@ const DoctorsPage = () => {
     ? filteredDoctors
     : filteredDoctors.slice(0, 8);
 
-  const retry = async () => {
+  const retry = () => {
     setLoading(true);
     setError("");
-    try {
-      const res = await fetch(`${API_BASE}/api/doctors`);
-      const json = await res.json().catch(() => null);
-      if (!res.ok) {
-        setError((json && json.message) || `Failed to load (${res.status})`);
-        setAllDoctors([]);
-        return;
-      }
-      const items = (json && (json.data || json)) || [];
-      const normalized = (Array.isArray(items) ? items : []).map((d) => {
-        const id = d._id || d.id;
-        const image = d.imageUrl || d.image || "";
-        let available;
-        if (typeof d.availability === "string") {
-          available = d.availability.toLowerCase() === "available";
-        } else if (typeof d.available === "boolean") {
-          available = d.available;
-        } else {
-          available = d.availability === "Available" || d.available === true;
-        }
-        return {
-          id,
-          name: d.name || "Unknown",
-          specialization: d.specialization || "",
-          image,
-          experience: d.experience ?? "—",
-          fee: d.fee ?? d.price ?? 0,
-          available,
-          raw: d,
-        };
-      });
-      setAllDoctors(normalized);
-      setError("");
-    } catch (e) {
-      console.error(e);
-      setError("Network error while loading doctors.");
-      setAllDoctors([]);
-    } finally {
-      setLoading(false);
-    }
+    fetchDoctors();
   };
 
   return (
@@ -166,6 +114,7 @@ const DoctorsPage = () => {
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               placeholder="Search by doctor name or specialization..."
+              aria-label="Search doctors by name or specialization"
               className={doctorsPageStyles.searchInput}
             />
             {searchTerm && (

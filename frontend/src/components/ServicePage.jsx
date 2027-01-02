@@ -117,10 +117,11 @@ const ServicePage = ({ previewCount }) => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  const fetchServicesData = useCallback(async () => {
+  const fetchServicesData = useCallback(async (signal) => {
     try {
-      const res = await fetch(`${API_BASE}/api/services`);
+      const res = await fetch(`${API_BASE}/api/services`, { signal });
       const json = await res.json().catch(() => null);
+      if (signal?.aborted) return;
 
       if (!res.ok) {
         const msg =
@@ -160,11 +161,12 @@ const ServicePage = ({ previewCount }) => {
       setServices(normalized);
       setError("");
     } catch (err) {
+      if (err.name === "AbortError") return;
       console.error("load services error:", err);
       setError("Network error while loading services.");
       setServices([]);
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, []);
 
@@ -175,60 +177,10 @@ const ServicePage = ({ previewCount }) => {
   };
 
   useEffect(() => {
-    let mounted = true;
-    async function init() {
-      try {
-        const res = await fetch(`${API_BASE}/api/services`);
-        const json = await res.json().catch(() => null);
-        if (!mounted) return;
-        if (!res.ok) {
-          setError(
-            (json && json.message) || `Failed to load services (${res.status})`
-          );
-          setServices([]);
-          return;
-        }
-        const items = (json && (json.data || json)) || [];
-        const normalized = (Array.isArray(items) ? items : []).map((s) => {
-          const id = s._id || s.id;
-          const image = s.imageUrl || s.image || s.imageSmall || "";
-          const available =
-            typeof s.available === "boolean"
-              ? s.available
-              : typeof s.availability === "string"
-                ? s.availability.toLowerCase() === "available"
-                : s.availability === "Available" || s.available === true;
-          return {
-            id,
-            name: s.name || "Service",
-            shortDescription: s.shortDescription || s.about || "",
-            image,
-            imageSmall: s.imageSmall || null,
-            imageMedium: s.imageMedium || null,
-            imageLarge: s.imageLarge || null,
-            imageSrcSet: s.imageSrcSet || null,
-            imageWebp: s.imageWebp || null,
-            price: s.price ?? s.fee ?? 0,
-            available,
-            raw: s,
-          };
-        });
-        setServices(normalized);
-        setError("");
-      } catch (err) {
-        if (!mounted) return;
-        console.error("load services error:", err);
-        setError("Network error while loading services.");
-        setServices([]);
-      } finally {
-        if (mounted) setLoading(false);
-      }
-    }
-    init();
-    return () => {
-      mounted = false;
-    };
-  }, []);
+    const controller = new AbortController();
+    void Promise.resolve().then(() => fetchServicesData(controller.signal));
+    return () => controller.abort();
+  }, [fetchServicesData]);
 
   const shown =
     typeof previewCount === "number" ? services.slice(0, previewCount) : services;
