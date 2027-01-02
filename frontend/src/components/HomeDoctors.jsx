@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { ChevronsRight, Medal, MousePointer2Off } from "lucide-react";
 import { homeDoctorsStyles } from "../assets/dummyStyles";
@@ -9,64 +9,67 @@ const HomeDoctors = ({ previewCount = 8 }) => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  useEffect(() => {
-    let mounted = true;
-    async function load() {
-      setLoading(true);
-      setError("");
-      try {
-        const res = await fetch(`${API_BASE}/api/doctors`);
-        const json = await res.json().catch(() => null);
-
-        if (!res.ok) {
-          const msg =
-            (json && json.message) || `Failed to load doctors (${res.status})`;
-          if (!mounted) return;
-          setError(msg);
-          setDoctors([]);
-          setLoading(false);
-          return;
-        }
-        const items = (json && (json.data || json)) || [];
-        const normalized = (Array.isArray(items) ? items : []).map((d) => {
-          const id = d._id || d.id;
-          const image =
-            d.imageUrl || d.image || d.imageSmall || d.imageSrc || "";
-          const available =
-            (typeof d.availability === "string"
-              ? d.availability.toLowerCase() === "available"
-              : typeof d.available === "boolean"
-                ? d.available
-                : d.availability === true) || d.availability === "Available";
-          return {
-            id,
-            name: d.name || "Unknown",
-            specialization: d.specialization || "",
-            image,
-            experience:
-              d.experience || d.experience === 0 ? String(d.experience) : "",
-            fee: d.fee ?? d.price ?? 0,
-            available,
-            raw: d,
-          };
-        });
-
-        if (!mounted) return;
-        setDoctors(normalized);
-      } catch (err) {
-        if (!mounted) return;
-        console.error("load doctors error:", err);
-        setError("Network error while loading doctors.");
-        setDoctors([]);
-      } finally {
-        if (mounted) setLoading(false);
+  const fetchDoctors = useCallback(async (signal) => {
+    try {
+      const res = await fetch(`${API_BASE}/api/doctors`, { signal });
+      const json = await res.json().catch(() => null);
+      if (signal?.aborted) return;
+      if (!res.ok) {
+        throw new Error(
+          (json && json.message) || `Failed to load doctors (${res.status})`
+        );
       }
+
+      const items = (json && (json.data || json)) || [];
+      const normalized = (Array.isArray(items) ? items : []).map((doctor) => {
+        const available =
+          typeof doctor.availability === "string"
+            ? doctor.availability.toLowerCase() === "available"
+            : typeof doctor.available === "boolean"
+              ? doctor.available
+              : doctor.availability === true;
+        return {
+          id: doctor._id || doctor.id,
+          name: doctor.name || "Unknown",
+          specialization: doctor.specialization || "",
+          image:
+            doctor.imageUrl ||
+            doctor.image ||
+            doctor.imageSmall ||
+            doctor.imageSrc ||
+            "",
+          experience:
+            doctor.experience === 0 || doctor.experience
+              ? String(doctor.experience)
+              : "",
+          fee: doctor.fee ?? doctor.price ?? 0,
+          available,
+          raw: doctor,
+        };
+      });
+      setDoctors(normalized);
+      setError("");
+    } catch (err) {
+      if (err.name === "AbortError") return;
+      console.error("load doctors error:", err);
+      setError(err.message || "Network error while loading doctors.");
+      setDoctors([]);
+    } finally {
+      if (!signal?.aborted) setLoading(false);
     }
-    load();
-    return () => {
-      mounted = false;
-    };
   }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void Promise.resolve().then(() => fetchDoctors(controller.signal));
+    return () => controller.abort();
+  }, [fetchDoctors]);
+
+  const retry = () => {
+    setLoading(true);
+    setError("");
+    fetchDoctors();
+  };
 
   const preview = doctors.slice(0, previewCount);
 
@@ -88,56 +91,8 @@ const HomeDoctors = ({ previewCount = 8 }) => {
           <div className={homeDoctorsStyles.errorContainer}>
             <div className={homeDoctorsStyles.errorText}>{error}</div>
             <button
-              onClick={() => {
-                setLoading(true);
-                setError("");
-                (async () => {
-                  try {
-                    const res = await fetch(`${API_BASE}/api/doctors`);
-                    const json = await res.json().catch(() => null);
-                    if (!res.ok) {
-                      setError(
-                        (json && json.message) ||
-                          `Failed to load doctors (${res.status})`
-                      );
-                      setDoctors([]);
-                      return;
-                    }
-                    const items = (json && (json.data || json)) || [];
-                    const normalized = (Array.isArray(items) ? items : []).map(
-                      (d) => {
-                        const id = d._id || d.id;
-                        const image = d.imageUrl || d.image || "";
-                        const available =
-                          (typeof d.availability === "string"
-                            ? d.availability.toLowerCase() === "available"
-                            : typeof d.available === "boolean"
-                              ? d.available
-                              : d.availability === true) ||
-                          d.availability === "Available";
-                        return {
-                          id,
-                          name: d.name || "Unknown",
-                          specialization: d.specialization || "",
-                          image,
-                          experience: d.experience || "",
-                          fee: d.fee ?? d.price ?? 0,
-                          available,
-                          raw: d,
-                        };
-                      }
-                    );
-                    setDoctors(normalized);
-                    setError("");
-                  } catch (err) {
-                    console.error(err);
-                    setError("Network error while loading doctors.");
-                    setDoctors([]);
-                  } finally {
-                    setLoading(false);
-                  }
-                })();
-              }}
+              type="button"
+              onClick={retry}
               className={homeDoctorsStyles.retryButton}
             >
               Retry

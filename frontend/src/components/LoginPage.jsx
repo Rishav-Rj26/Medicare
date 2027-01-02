@@ -100,19 +100,29 @@ const LoginPage = () => {
         </p>
 
         <form onSubmit={handleSubmit} className={loginPageStyles.form}>
+          <label htmlFor="doctor-email" className="sr-only">
+            Doctor email
+          </label>
           <input
+            id="doctor-email"
             type="email"
             required
             placeholder="Doctor Email"
+            autoComplete="username"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             className={loginPageStyles.input}
           />
 
+          <label htmlFor="doctor-password" className="sr-only">
+            Password
+          </label>
           <input
+            id="doctor-password"
             type="password"
             required
             placeholder="Password"
+            autoComplete="current-password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             className={loginPageStyles.input}
@@ -121,6 +131,7 @@ const LoginPage = () => {
           <button
             type="submit"
             disabled={busy}
+            aria-busy={busy}
             className={`${loginPageStyles.submitButton} disabled:opacity-60 cursor-pointer`}
           >
             {busy ? "Signing in..." : "Sign In"}

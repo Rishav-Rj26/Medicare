@@ -13,7 +13,7 @@ import {
 const Navbar = () => {
   const [isOpen, setIsOpen] = useState(false);
   const [showNavbar, setShowNavbar] = useState(true);
-  const [lastScrollY, setLastScrollY] = useState(0);
+  const lastScrollY = useRef(0);
   const [isDoctorLoggedIn, setIsDoctorLoggedIn] = useState(() =>
     Boolean(getDoctorToken())
   );
@@ -27,16 +27,16 @@ const Navbar = () => {
   useEffect(() => {
     const handleScroll = () => {
       const currentScrollY = window.scrollY;
-      if (currentScrollY > lastScrollY && currentScrollY > 80) {
-        setShowNavbar(false);
-      } else {
-        setShowNavbar(true);
-      }
-      setLastScrollY(currentScrollY);
+      const shouldShow =
+        currentScrollY <= lastScrollY.current || currentScrollY <= 80;
+      setShowNavbar((wasShowing) =>
+        wasShowing === shouldShow ? wasShowing : shouldShow
+      );
+      lastScrollY.current = currentScrollY;
     };
     window.addEventListener("scroll", handleScroll, { passive: true });
     return () => window.removeEventListener("scroll", handleScroll);
-  }, [lastScrollY]);
+  }, []);
 
   useEffect(() => {
     const onStorage = (e) => {
